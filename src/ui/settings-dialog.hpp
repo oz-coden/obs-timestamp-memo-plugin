@@ -7,6 +7,7 @@
 #include <vector>
 
 class PluginConfig;
+struct PluginSettings;
 
 class SettingsDialog : public QDialog {
 	Q_OBJECT
@@ -21,7 +22,7 @@ private slots:
 
 private:
 	PluginConfig &config_;
-	void load_values();
+	void load_values(const PluginSettings &cfg);
 	void setup_ui();
 
 	struct MarkerUiSlot {

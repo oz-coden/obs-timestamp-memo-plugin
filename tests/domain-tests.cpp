@@ -22,6 +22,8 @@ int main()
 		CHECK(!(VideoFrameRate{0, 1}).valid());
 		CHECK(!(VideoFrameRate{60, 0}).valid());
 		const auto maximum = std::numeric_limits<uint64_t>::max();
+		CHECK(TimecodeHelper::frame_index_to_smpte(maximum, {1, 1}) == "5124095576030431:00:15:00");
+		CHECK(TimecodeHelper::frame_index_to_smpte(999, {1000, 1}) == "00:00:00:999");
 		CHECK(TimecodeHelper::ms_to_frame_index(maximum, {1000, 1}) == maximum);
 		CHECK(TimecodeHelper::frame_index_to_ms(maximum, {1, 1}) == maximum);
 		CHECK(TimecodeHelper::ms_to_frame_index(1728000000ULL, {60000, 1001}) == 103576424ULL);
@@ -122,8 +124,9 @@ int main()
 		CHECK(subtitles.get_markers().front().timestamp_ms == 2000);
 		CHECK(TextFormats::subtitle_cues(RecordingSession{}).empty());
 		MarkerEditHistory edits;
+		const MarkerEditHistory::Command add{{0, std::nullopt, marker}};
 		for (size_t i = 0; i < MarkerEditHistory::max_commands + 5; ++i)
-			CHECK(edits.record({{0, std::nullopt, marker}}));
+			CHECK(edits.record(add));
 		size_t available = 0;
 		while (edits.undo_command()) {
 			edits.did_undo();
@@ -131,10 +134,11 @@ int main()
 		}
 		CHECK(available == MarkerEditHistory::max_commands);
 		CHECK(edits.redo_command());
-		CHECK(edits.record({{0, std::nullopt, marker}}) && !edits.redo_command());
+		CHECK(edits.record(add) && !edits.redo_command());
 		auto oversized = marker;
 		oversized.comment.assign(MarkerEditHistory::max_bytes, 'x');
-		CHECK(!edits.record({{0, std::nullopt, oversized}}) && !edits.undo_command());
+		const MarkerEditHistory::Command large_add{{0, std::nullopt, oversized}};
+		CHECK(!edits.record(large_add) && !edits.undo_command());
 		std::cout
 			<< "PASS pure FPS/timecodes, lifecycle/segments, document operations/snapshots and text export\n";
 		return 0;

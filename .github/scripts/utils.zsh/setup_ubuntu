@@ -1,66 +1,14 @@
-autoload -Uz log_error log_status log_info mkcd
+autoload -Uz log_group
 
-if (( ! ${+project_root} )) {
-  log_error "'project_root' not set. Please set before running ${0}."
-  return 2
-}
+if (( ${skips[(Ie)all]} + ${skips[(Ie)deps]} )) return 0
 
-if (( ! ${+target} )) {
-  log_error "'target' not set. Please set before running ${0}."
-  return 2
-}
-
-pushd ${project_root}
-
-typeset -g QT_VERSION
-
-local -a apt_args=(
-  ${CI:+-y}
-  --no-install-recommends
-)
-if (( _loglevel == 0 )) apt_args+=(--quiet)
-
-if (( ! (${skips[(Ie)all]} + ${skips[(Ie)deps]}) )) {
-  log_group 'Installing obs-studio build dependencies...'
-
-  local suffix
-  if [[ ${CPUTYPE} != "${target##*-}" ]] {
-    local -A arch_mappings=(
-      aarch64 arm64
-      x86_64 amd64
-    )
-
-    suffix=":${arch_mappings[${target##*-}]}"
-
-    sudo apt-get install ${apt_args} gcc-${${target##*-}//_/-}-linux-gnu g++-${${target##*-}//_/-}-linux-gnu
-  }
-
-  sudo add-apt-repository --yes ppa:obsproject/obs-studio
-  sudo apt update
-
-  sudo apt-get install ${apt_args} \
-    build-essential \
-    libgles2-mesa-dev \
-    libsimde-dev \
-    obs-studio
-
-  local -a _qt_packages=()
-
-  if (( QT_VERSION == 5 )) {
-    _qt_packages+=(
-      qtbase5-dev${suffix}
-      libqt5svg5-dev${suffix}
-      qtbase5-private-dev${suffix}
-      libqt5x11extras5-dev${suffix}
-    )
-  } else {
-    _qt_packages+=(
-      qt6-base-dev${suffix}
-      libqt6svg6-dev${suffix}
-      qt6-base-private-dev${suffix}
-    )
-  }
-
-  sudo apt-get install ${apt_args} ${_qt_packages}
-  log_group
-}
+log_group 'Installing OBS Studio 33 build dependencies...'
+local version="$(jq -r '.dependencies["obs-studio"].version' buildspec.json)"
+local hash="$(jq -r '.dependencies["obs-studio"].hashes["ubuntu-26.04-x86_64"]' buildspec.json)"
+local package="OBS-Studio-${version}-Ubuntu-26.04-x86_64.deb"
+local archive="${RUNNER_TEMP:-${project_root}/.deps}/${package}"
+mkdir -p "${archive:h}"
+curl -fLsS --retry 3 "https://github.com/obsproject/obs-studio/releases/download/${version}/${package}" -o "${archive}"
+print -r -- "${hash}  ${archive}" | sha256sum --check -
+sudo apt-get install ${CI:+-y} --no-install-recommends build-essential libgl-dev libsimde-dev qt6-base-dev "${archive}"
+log_group

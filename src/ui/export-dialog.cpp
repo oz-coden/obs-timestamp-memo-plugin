@@ -1,3 +1,4 @@
+#include "translation.hpp"
 #include "export-dialog.hpp"
 #include "exporter-registry.hpp"
 
@@ -28,7 +29,7 @@ ExportDialog::ExportDialog(const RecordingSession &session, const ExporterRegist
 void ExportDialog::set_snapshot(const RecordingSession &session)
 {
 	session_ = std::make_shared<const RecordingSession>(session);
-	setWindowTitle(tr("Export Markers — %1 (%2 markers)")
+	setWindowTitle(memo::text("Export Markers — %1 (%2 markers)")
 			       .arg(QFileInfo(QString::fromStdString(session.video_path())).fileName())
 			       .arg(session.get_markers().size()));
 }
@@ -37,17 +38,16 @@ void ExportDialog::setup_ui()
 {
 	auto *main_layout = new QVBoxLayout(this);
 
-	auto *grp = new QGroupBox(tr("Select Export Format"), this);
+	auto *grp = new QGroupBox(memo::text("Select Export Format"), this);
 	auto *vbox = new QVBoxLayout(grp);
 
 	btn_group_ = new QButtonGroup(this);
 
 	for (size_t i = 0; i < exporters_.size(); ++i) {
 		const auto &exp = exporters_[i];
-		QString text =
-			tr("%1 (*.%2)")
-				.arg(QCoreApplication::translate("TimestampMemo", exp->get_format_name().c_str()),
-				     QString::fromStdString(exp->get_file_extension()));
+		QString text = memo::text("%1 (*.%2)")
+				       .arg(memo::text(exp->get_format_name().c_str()),
+					    QString::fromStdString(exp->get_file_extension()));
 		auto *rb = new QRadioButton(text, this);
 		if (i == 0) {
 			rb->setChecked(true);
@@ -62,16 +62,16 @@ void ExportDialog::setup_ui()
 
 	auto *btn_layout = new QHBoxLayout();
 
-	btn_copy_ = new QPushButton(tr("Copy to Clipboard"), this);
+	btn_copy_ = new QPushButton(memo::text("Copy to Clipboard"), this);
 	connect(btn_copy_, &QPushButton::clicked, this, &ExportDialog::onCopyClicked);
 	btn_layout->addWidget(btn_copy_);
 
 	btn_layout->addStretch();
 
-	auto *btn_cancel = new QPushButton(tr("Cancel"), this);
+	auto *btn_cancel = new QPushButton(memo::text("Cancel"), this);
 	connect(btn_cancel, &QPushButton::clicked, this, &ExportDialog::reject);
 
-	auto *btn_export = new QPushButton(tr("Export..."), this);
+	auto *btn_export = new QPushButton(memo::text("Export..."), this);
 	btn_export->setDefault(true);
 	connect(btn_export, &QPushButton::clicked, this, &ExportDialog::onExportClicked);
 
@@ -109,7 +109,8 @@ void ExportDialog::onCopyClicked()
 	const auto snapshot = session_;
 	std::string text = exporter->export_to_string(*snapshot);
 	if (!QGuiApplication::clipboard()) {
-		QMessageBox::critical(this, tr("Copy Failed"), tr("The system clipboard is unavailable."));
+		QMessageBox::critical(this, memo::text("Copy Failed"),
+				      memo::text("The system clipboard is unavailable."));
 		return;
 	}
 	QGuiApplication::clipboard()->setText(QString::fromStdString(text));
@@ -128,9 +129,7 @@ void ExportDialog::onExportClicked()
 	const auto snapshot = session_;
 	const auto exporter = exporters_[selected_id];
 	QString ext = QString::fromStdString(exporter->get_file_extension());
-	QString filter =
-		QString("%1 (*.%2)")
-			.arg(QCoreApplication::translate("TimestampMemo", exporter->get_format_name().c_str()), ext);
+	QString filter = QString("%1 (*.%2)").arg(memo::text(exporter->get_format_name().c_str()), ext);
 
 	QString default_name = "markers." + ext;
 	if (!snapshot->video_path().empty()) {
@@ -138,7 +137,7 @@ void ExportDialog::onExportClicked()
 		default_name = fi.dir().filePath(fi.completeBaseName() + "." + ext);
 	}
 
-	QString save_path = QFileDialog::getSaveFileName(this, tr("Save Export File"), default_name, filter);
+	QString save_path = QFileDialog::getSaveFileName(this, memo::text("Save Export File"), default_name, filter);
 	if (!guard || save_path.isEmpty()) {
 		return;
 	}
@@ -147,6 +146,7 @@ void ExportDialog::onExportClicked()
 		if (session_ == snapshot)
 			accept();
 	} else {
-		QMessageBox::critical(this, tr("Export Failed"), tr("Failed to write to:\n%1").arg(save_path));
+		QMessageBox::critical(this, memo::text("Export Failed"),
+				      memo::text("Failed to write to:\n%1").arg(save_path));
 	}
 }

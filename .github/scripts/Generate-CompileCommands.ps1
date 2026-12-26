@@ -4,6 +4,8 @@ param()
 $ProjectRoot = Resolve-Path -Path "$PSScriptRoot/../.."
 $ws = $ProjectRoot.Path.Replace('\', '/')
 
+$spec = Get-Content -Raw -Path "$ProjectRoot/buildspec.json" | ConvertFrom-Json
+$qt = "$ws/.deps/obs-deps-qt6-$($spec.dependencies.qt6.version)-x64/include"
 $cppFiles = Get-ChildItem -Path "$ProjectRoot/src" -Recurse -Filter "*.cpp"
 $compileCommands = foreach ($file in $cppFiles) {
     $relPath = $file.FullName.Substring($ProjectRoot.Path.Length + 1).Replace('\', '/')
@@ -15,16 +17,18 @@ $compileCommands = foreach ($file in $cppFiles) {
             "-std=c++20",
             "-I$ws/src",
             "-I$ws/src/core",
+            "-I$ws/src/application",
+            "-I$ws/src/persistence",
             "-I$ws/src/exporters",
             "-I$ws/src/obs",
             "-I$ws/src/ui",
             "-I$ws/build_x64",
             "-I$ws/build_x64/obs-timestamp-memo_autogen/include_RelWithDebInfo",
             "-I$ws/.deps/include",
-            "-I$ws/.deps/obs-deps-qt6-2025-07-11-x64/include",
-            "-I$ws/.deps/obs-deps-qt6-2025-07-11-x64/include/QtCore",
-            "-I$ws/.deps/obs-deps-qt6-2025-07-11-x64/include/QtGui",
-            "-I$ws/.deps/obs-deps-qt6-2025-07-11-x64/include/QtWidgets",
+            "-I$qt",
+            "-I$qt/QtCore",
+            "-I$qt/QtGui",
+            "-I$qt/QtWidgets",
             "-c",
             $relPath
         )

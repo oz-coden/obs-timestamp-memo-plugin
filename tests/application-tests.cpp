@@ -1,3 +1,4 @@
+#include "auto-export.hpp"
 #include "recording-gateway.hpp"
 #include "session-controller.hpp"
 #include "plugin-config.hpp"
@@ -16,6 +17,11 @@
 #include <iostream>
 #include <stdexcept>
 #define CHECK(condition) do { if (!(condition)) throw std::runtime_error(#condition); } while (false)
+QString memo::text(const char *source)
+{
+	return QString::fromUtf8(source);
+}
+
 class FakeGateway final : public RecordingGateway {
 public:
 	RecordingSnapshot value;
@@ -134,7 +140,7 @@ static void unsaved_protection(SessionController &controller, FakeGateway &gatew
 }
 static void bounded_unsaved_protection(const QString &dir)
 {
-	PluginConfig config(QSettings::IniFormat);
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	SessionStore store;
 	ExporterRegistry exporters;
 	FakeGateway gateway;
@@ -153,6 +159,15 @@ static void bounded_unsaved_protection(const QString &dir)
 	CHECK(controller.unsaved_documents().size() == 8);
 	CHECK(controller.session().get_markers().front().comment == "segment-8");
 	CHECK(!controller.trigger_quick_marker(0));
+	// The next empty recording must never finalize the previous document,
+	// even if its storage becomes writable before the stop event.
+	CHECK(blocked.remove());
+	CHECK(QDir().mkpath(blocked.fileName()));
+	gateway.stop();
+	CHECK(controller.has_unsaved_current());
+	CHECK(QDir(blocked.fileName()).entryList(QDir::Files).isEmpty());
+	gateway.start();
+	CHECK(!controller.can_stamp());
 	CHECK(controller.save_unsaved_document(controller.unsaved_documents().front().id,
 					       (dir + "/bounded-rescue.json").toStdString()));
 	CHECK(controller.can_stamp() && controller.unsaved_documents().size() == 8);
@@ -163,7 +178,7 @@ static void bounded_unsaved_protection(const QString &dir)
 }
 static void journal_failure_json_success(const QString &dir)
 {
-	PluginConfig config(QSettings::IniFormat);
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	SessionStore store;
 	ExporterRegistry exporters;
 	FakeGateway gateway;
@@ -194,7 +209,7 @@ static void durable_unsaved_recovery(const QString &dir)
 	CHECK(blocked.open(QIODevice::WriteOnly));
 	blocked.close();
 	{
-		PluginConfig config(QSettings::IniFormat);
+		PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 		SessionStore store(cache_dir);
 		ExporterRegistry exporters;
 		FakeGateway gateway;
@@ -208,7 +223,7 @@ static void durable_unsaved_recovery(const QString &dir)
 		CHECK(!controller.unsaved_documents().front().memory);
 		gateway.stop();
 	}
-	PluginConfig config(QSettings::IniFormat);
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	SessionStore store(cache_dir);
 	ExporterRegistry exporters;
 	FakeGateway gateway;
@@ -237,7 +252,6 @@ static void recovery_collision_protection(const QString &dir)
 		const auto marker = original.add_marker_at_frame(60, 0, "label", "#ffffff", "cached", false, "");
 		SessionStore journal(folder.toStdString());
 		CHECK(journal.begin(original));
-		CHECK(journal.append({{"op", "add"}, {"marker", SessionCodec::encode_marker(marker)}}));
 		CHECK(journal.finish(original, false));
 		const auto cache = journal.cache_path();
 		const auto target = folder + "/video.json";
@@ -263,7 +277,7 @@ static void recovery_collision_protection(const QString &dir)
 		QFile before(target);
 		const auto bytes = before.open(QIODevice::ReadOnly) ? before.readAll() : QByteArray();
 		before.close();
-		PluginConfig config(QSettings::IniFormat);
+		PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 		SessionStore store;
 		ExporterRegistry exporters;
 		FakeGateway gateway;
@@ -309,9 +323,6 @@ static void codec_validation(const QString &dir)
 	const auto valid = SessionCodec::encode(source);
 	RecordingSession decoded;
 	CHECK(SessionCodec::decode(valid, decoded));
-	auto legacy = valid;
-	legacy.remove("schema_version");
-	CHECK(SessionCodec::decode(legacy, decoded));
 	QString detail;
 	for (const auto field : {"label", "comment", "frame_index", "timestamp_ms", "is_paused"}) {
 		auto bad = valid;
@@ -341,7 +352,8 @@ static void codec_validation(const QString &dir)
 		CHECK(!detail.isEmpty());
 		CHECK(SessionCodec::encode(decoded) == before);
 	};
-	for (const auto key : {"session_id", "video_file_path", "started_at_utc", "video_info", "markers"}) {
+	for (const auto key : {"schema_version", "session_id", "video_file_path", "video_file_name", "started_at_utc",
+			       "video_info", "markers"}) {
 		auto bad = valid;
 		bad.remove(key);
 		reject(bad);
@@ -349,7 +361,7 @@ static void codec_validation(const QString &dir)
 		bad[key] = false;
 		reject(bad);
 	}
-	for (const auto &schema : {QJsonValue("2.0.0"), QJsonValue(1), QJsonValue("")}) {
+	for (const auto &schema : {QJsonValue("1.0.0"), QJsonValue(1), QJsonValue("")}) {
 		auto bad = valid;
 		bad["schema_version"] = schema;
 		reject(bad);
@@ -357,8 +369,8 @@ static void codec_validation(const QString &dir)
 	auto bad_id = valid;
 	bad_id["session_id"] = "not-a-session-id";
 	reject(bad_id);
-	for (const auto key :
-	     {"id", "timestamp_ms", "frame_index", "type_index", "label", "color", "comment", "is_paused"}) {
+	for (const auto key : {"id", "timestamp_ms", "frame_index", "type_index", "label", "color", "comment",
+			       "is_paused", "created_at_utc", "timecode_ndf", "timecode_df"}) {
 		for (const auto &value : {QJsonValue(), QJsonValue(QJsonArray{})}) {
 			auto bad = valid;
 			auto marker = bad["markers"].toArray().first().toObject();
@@ -405,12 +417,10 @@ static void codec_validation(const QString &dir)
 	large_marker["timestamp_ms"] = static_cast<qint64>(9007199254740992LL);
 	too_large["markers"] = QJsonArray{large_marker};
 	CHECK(!SessionCodec::decode(too_large, decoded));
-	// Legacy journals have no schema; partial updates retain omitted fields.
 	SessionStore journal;
 	source.set_video_path((dir + "/codec.mkv").toStdString());
 	CHECK(journal.begin(source));
 	const auto item = source.get_markers().front();
-	CHECK(journal.append({{"op", "add"}, {"marker", SessionCodec::encode_marker(item)}}));
 	CHECK(journal.finish(source, false));
 	QFile input(QString::fromStdString(journal.cache_path()));
 	CHECK(input.open(QIODevice::ReadOnly));
@@ -418,24 +428,20 @@ static void codec_validation(const QString &dir)
 	input.close();
 	const auto first_line = bytes.indexOf('\n');
 	auto header = QJsonDocument::fromJson(bytes.left(first_line)).object();
-	header.remove("schema_version");
-	auto legacy_bytes = QJsonDocument(header).toJson(QJsonDocument::Compact) + bytes.mid(first_line);
-	const auto legacy_path = dir + "/legacy-codec.tmp.jsonl";
-	QFile legacy_file(legacy_path);
-	CHECK(legacy_file.open(QIODevice::WriteOnly));
-	CHECK(legacy_file.write(legacy_bytes) == legacy_bytes.size());
-	legacy_file.close();
-	SessionStore legacy_reader;
-	CHECK(legacy_reader.recover(legacy_path.toStdString(), decoded));
-	header["schema_version"] = "2.0.0";
-	legacy_bytes = QJsonDocument(header).toJson(QJsonDocument::Compact) + bytes.mid(first_line);
-	CHECK(legacy_file.open(QIODevice::WriteOnly));
-	CHECK(legacy_file.write(legacy_bytes) == legacy_bytes.size());
-	legacy_file.close();
-	const auto legacy_before = SessionCodec::encode(decoded);
-	CHECK(!legacy_reader.recover(legacy_path.toStdString(), decoded));
-	CHECK(legacy_reader.last_error().contains("line 1") && legacy_reader.last_error().contains("schema_version"));
-	CHECK(SessionCodec::encode(decoded) == legacy_before);
+	for (auto version : {QJsonValue(QJsonValue::Undefined), QJsonValue("1.0.0")}) {
+		header["schema_version"] = version;
+		const auto invalid = QJsonDocument(header).toJson(QJsonDocument::Compact) + bytes.mid(first_line);
+		const auto path = dir + "/invalid-schema.tmp.jsonl";
+		QFile file(path);
+		CHECK(file.open(QIODevice::WriteOnly));
+		CHECK(file.write(invalid) == invalid.size());
+		file.close();
+		SessionStore reader;
+		const auto prior = SessionCodec::encode(decoded);
+		CHECK(!reader.recover(path.toStdString(), decoded));
+		CHECK(reader.last_error().contains("line 1") && reader.last_error().contains("schema_version"));
+		CHECK(SessionCodec::encode(decoded) == prior);
+	}
 	auto recover = [&](const QJsonObject &op, bool success) {
 		const auto path = dir + "/codec-test.tmp.jsonl";
 		QFile output(path);
@@ -449,12 +455,19 @@ static void codec_validation(const QString &dir)
 		if (!success)
 			CHECK(SessionCodec::encode(decoded) == prior);
 	};
-	recover({{"op", "update"}, {"id", static_cast<qint64>(item.id)}, {"comment", "partial"}}, true);
-	CHECK(decoded.get_markers().front().label == item.label);
-	CHECK(decoded.get_markers().front().color == item.color);
-	CHECK(decoded.get_markers().front().comment == "partial");
-	recover({{"op", "update"}, {"id", static_cast<qint64>(item.id)}, {"comment", false}}, false);
-	recover({{"op", "update"}, {"id", static_cast<qint64>(item.id)}}, false);
+	auto update = SessionCodec::encode_marker(item);
+	update["comment"] = "full update";
+	recover({{"op", "update"}, {"marker", update}}, true);
+	CHECK(decoded.get_markers().front().comment == "full update");
+	update["is_paused"] = !item.is_paused;
+	recover({{"op", "update"}, {"marker", update}}, false);
+	recover({{"op", "update"}, {"id", static_cast<qint64>(item.id)}, {"comment", "partial"}}, false);
+	recover({{"type", "clear"}}, false);
+	auto other = SessionCodec::encode_marker(item);
+	other["id"] = 99;
+	recover({{"op", "marker"}, {"marker", other}}, false);
+	other["op"] = "add";
+	recover(other, false);
 	recover({{"op", "delete"}, {"id", "1"}}, false);
 	recover({{"op", "video_path"}}, false);
 	recover({{"op", "unsupported"}}, false);
@@ -462,7 +475,7 @@ static void codec_validation(const QString &dir)
 }
 static void edit_history_and_recovery(const QString &dir)
 {
-	PluginConfig config(QSettings::IniFormat);
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	auto settings = config.values();
 	settings.auto_export.json = false;
 	CHECK(config.save(settings));
@@ -533,7 +546,7 @@ static void edit_history_and_recovery(const QString &dir)
 
 static void discard_documents(const QString &dir)
 {
-	PluginConfig config(QSettings::IniFormat);
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	CHECK(config.save(PluginSettings{}));
 	SessionStore store((dir + "/discard-cache").toStdString());
 	ExporterRegistry exporters;
@@ -563,7 +576,7 @@ static void discard_documents(const QString &dir)
 
 static void discard_failure_retains_snapshot(const QString &dir)
 {
-	PluginConfig config(QSettings::IniFormat);
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	auto settings = PluginSettings{};
 	settings.auto_export.json = false;
 	CHECK(config.save(settings));
@@ -595,9 +608,85 @@ static void discard_failure_retains_snapshot(const QString &dir)
 	gateway.stop();
 }
 
+static void empty_recordings(const QString &dir)
+{
+	for (bool json : {true, false}) {
+		const auto folder = dir + (json ? "/empty-on" : "/empty-off");
+		const QDir output(folder + "/video");
+		PluginConfig config((folder + "/settings.ini").toStdString());
+		PluginSettings settings;
+		settings.auto_export = {json, true, true, true, true, true, true, true};
+		CHECK(config.save(settings));
+		SessionStore store((folder + "/cache").toStdString());
+		ExporterRegistry exporters;
+		FakeGateway gateway;
+		SessionController controller(gateway, config, store, exporters);
+		QString stopped, notification;
+		int warnings = 0;
+		QObject::connect(&controller, &SessionController::notificationRequested,
+				 [&](const QString &message, int, NotificationSeverity severity) {
+					 notification = message;
+					 if (severity != NotificationSeverity::Info)
+						 ++warnings;
+				 });
+		QObject::connect(&controller, &SessionController::sessionStopped,
+				 [&](const QString &path) { stopped = path; });
+		controller.initialize();
+		gateway.start();
+		gateway.value.path = output.filePath("empty.mkv").toStdString();
+		controller.check_recording_file_changed();
+		CHECK(!store.journaling() && !output.exists());
+		gateway.stop();
+		CHECK(stopped.isEmpty() && notification == "Recording stopped. No markers to save.");
+		CHECK(!output.exists() && !controller.has_unsaved_current());
+
+		gateway.start();
+		gateway.split(output.filePath("middle.mkv").toStdString(), 30);
+		CHECK(!output.exists() && controller.unsaved_documents().empty());
+		CHECK(controller.trigger_quick_marker(0));
+		const auto cache = QString::fromStdString(store.cache_path());
+		CHECK(QFile::exists(cache));
+		controller.clear_markers();
+		CHECK(controller.undo() && controller.redo());
+		gateway.stop();
+		CHECK(!QFile::exists(cache) && output.entryList(QDir::Files).isEmpty());
+		CHECK(!controller.has_unsaved_current() && controller.undo());
+		CHECK(controller.session().get_markers().size() == 1);
+		CHECK(QFile::exists(output.filePath("middle.json")) == json);
+		CHECK(controller.redo());
+		CHECK(!controller.has_unsaved_current());
+		if (json) {
+			RecordingSession cleared;
+			SessionStore reader;
+			CHECK(reader.load(output.filePath("middle.json").toStdString(), cleared));
+			CHECK(cleared.get_markers().empty());
+		}
+		gateway.value.path = output.filePath("previous.mkv").toStdString();
+		gateway.start();
+		gateway.value.total_frames = 31;
+		CHECK(controller.trigger_quick_marker(1, "belongs to next segment"));
+		const auto old_cache = QString::fromStdString(store.cache_path());
+		gateway.split(output.filePath("next.mkv").toStdString(), 30);
+		CHECK(!QFile::exists(old_cache) && output.entryList({"previous.*"}, QDir::Files).isEmpty());
+		CHECK(controller.unsaved_documents().empty());
+		CHECK(controller.session().get_markers().size() == 1 && store.journaling());
+		gateway.stop();
+		CHECK(QFile::exists(output.filePath("next.json")) == json);
+		CHECK(QFile::exists(output.filePath("next.csv")));
+		CHECK(controller.has_unsaved_current() == !json);
+		if (!json)
+			CHECK(controller.save_current_document(output.filePath("manual.json").toStdString()));
+		gateway.value.path = output.filePath("exit.mkv").toStdString();
+		gateway.start();
+		controller.shutdown();
+		CHECK(output.entryList({"exit.*", "*.tmp.jsonl"}, QDir::Files).isEmpty());
+		CHECK(store.recovery_copies().empty() && controller.unsaved_documents().empty() && warnings == 0);
+	}
+}
+
 static void safe_exports(const QString &dir)
 {
-	PluginConfig config(QSettings::IniFormat);
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	auto settings = PluginSettings{};
 	settings.auto_export = {true, true, true, true, true, true, true, true};
 	CHECK(config.save(settings));
@@ -638,41 +727,38 @@ static void safe_exports(const QString &dir)
 	CHECK(bytes.contains("\"'-1+2\"") && bytes.contains("\"'@formula\""));
 	CHECK(bytes.contains("\"'\t =formula\"") && bytes.contains("\"''=literal\""));
 	CHECK(controller.session().get_markers().front().comment == original);
-	CHECK(controller.perform_auto_export(gateway.value.path));
+	CHECK(export_snapshots(controller.session(), settings.auto_export, exporters));
 	CHECK(QFile::exists(dir + "/collision.timestamp-memo." + QString::fromStdString(session_id) + ".2.csv"));
 	CHECK(config.save(PluginSettings{}));
 }
 
-static void config_migration(const QString &dir)
+static void config_isolation(const QString &dir)
 {
-	PluginConfig legacy(QSettings::IniFormat);
-	auto settings = PluginSettings{};
-	settings.marker_types[0].label = "migrated 日本語";
-	settings.auto_export.json = false;
-	settings.show_status_bar_notification = false;
-	CHECK(legacy.save(settings));
 	const auto path = dir + "/portable-plugin/settings.ini";
-	PluginConfig migrated(path.toStdString(), QSettings::IniFormat);
-	CHECK(migrated.load() && QFile::exists(path));
-	CHECK(migrated.values().marker_types[0].label == "migrated 日本語");
-	CHECK(!migrated.values().auto_export.json && !migrated.values().show_status_bar_notification);
-	CHECK(legacy.save(PluginSettings{}));
-	PluginConfig restarted(path.toStdString(), QSettings::IniFormat);
-	CHECK(restarted.load() && restarted.values().marker_types[0].label == "migrated 日本語");
-	auto changed = restarted.values();
-	changed.marker_types[0].label = "plugin-global";
-	CHECK(restarted.save(changed));
-	CHECK(legacy.load() && legacy.values().marker_types[0].label == "Marker 1");
-	PluginConfig other((dir + "/other-portable/settings.ini").toStdString(), QSettings::IniFormat);
-	CHECK(other.load() && other.values().marker_types[0].label == "Marker 1");
-	QFile blocked(dir + "/blocked-migration-parent");
-	CHECK(blocked.open(QIODevice::WriteOnly));
-	blocked.close();
-	PluginConfig failed((blocked.fileName() + "/settings.ini").toStdString(), QSettings::IniFormat);
-	CHECK(!failed.load() && failed.values().marker_types[0].label == "Marker 1");
+	PluginSettings local;
+	local.marker_types[0].label = "マーカー1";
+	PluginConfig config(path.toStdString(), local);
+	CHECK(config.load() && !QFile::exists(path));
+	auto settings = config.values();
+	settings.marker_types[1].label = "日本語";
+	settings.auto_export.json = false;
+	CHECK(config.save(settings));
+	PluginConfig restarted(path.toStdString());
+	CHECK(restarted.load());
+	CHECK(restarted.values().marker_types[0].label == "Marker 1");
+	CHECK(restarted.values().marker_types[1].label == "日本語");
+	CHECK(!restarted.values().auto_export.json);
+	PluginConfig other((dir + "/other-portable/settings.ini").toStdString());
+	CHECK(other.load() && other.values().marker_types[1].label == "Chapter");
 	PluginConfig unavailable(std::string{});
-	CHECK(!unavailable.load() && !unavailable.save(changed));
-	CHECK(legacy.save(PluginSettings{}));
+	CHECK(!unavailable.load() && !unavailable.save(settings));
+	QSettings raw(path, QSettings::IniFormat);
+	raw.remove("SchemaVersion");
+	raw.sync();
+	CHECK(!restarted.load());
+	raw.setValue("SchemaVersion", 999);
+	raw.sync();
+	CHECK(!restarted.load() && restarted.values().marker_types[1].label == "日本語");
 }
 
 static void delayed_split_at_memory_limit(const QString &dir)
@@ -830,9 +916,6 @@ int main(int argc, char **argv)
 {
 	QCoreApplication app(argc, argv);
 	QTemporaryDir dir(QDir::currentPath() + "/application-data-XXXXXX");
-	QSettings::setDefaultFormat(QSettings::IniFormat);
-	QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path() + "/settings");
-	QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, dir.path() + "/settings");
 	try {
 		CHECK(dir.isValid());
 		auto_json_off_retains_unsaved(dir.path());
@@ -841,21 +924,23 @@ int main(int argc, char **argv)
 		edit_history_and_recovery(dir.path());
 		discard_documents(dir.path());
 		discard_failure_retains_snapshot(dir.path());
+		empty_recordings(dir.path());
 		safe_exports(dir.path());
-		config_migration(dir.path());
-		PluginConfig config(QSettings::IniFormat);
+		config_isolation(dir.path());
+		const auto path = dir.path() + "/main.ini";
+		PluginConfig config(path.toStdString());
 		CHECK(config.load());
 		auto settings = config.values();
 		settings.marker_types[1].label = "Custom";
 		settings.marker_types[1].color = "#abcdef";
 		settings.auto_export.json = false;
 		CHECK(config.save(settings));
-		PluginConfig reloaded(QSettings::IniFormat);
+		PluginConfig reloaded(path.toStdString());
 		CHECK(reloaded.load());
 		CHECK(reloaded.values().marker_types[1].label == "Custom");
 		CHECK(!reloaded.values().auto_export.json);
 		{
-			QSettings raw(QSettings::IniFormat, QSettings::UserScope, "oz-coden", "obs-timestamp-memo");
+			QSettings raw(path, QSettings::IniFormat);
 			raw.setValue("Markers/marker_2_color", "invalid color");
 			raw.remove("Markers/marker_2_label");
 			raw.sync();
@@ -938,11 +1023,11 @@ int main(int argc, char **argv)
 		QFile blocked(dir.path() + "/blocked");
 		CHECK(blocked.open(QIODevice::WriteOnly));
 		blocked.close();
-		QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, blocked.fileName());
+		PluginConfig failed((blocked.fileName() + "/settings.ini").toStdString());
 		auto candidate = config.values();
 		candidate.marker_types[0].label = "Must not apply";
-		CHECK(!config.save(candidate));
-		CHECK(config.values().marker_types[0].label != "Must not apply");
+		CHECK(!failed.save(candidate));
+		CHECK(failed.values().marker_types[0].label != "Must not apply");
 		std::cout
 			<< "PASS application lifecycle, settings conversion/failure, history and serialization without OBS or Widgets\n";
 		return 0;

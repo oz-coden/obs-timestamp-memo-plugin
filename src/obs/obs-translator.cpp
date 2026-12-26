@@ -1,31 +1,15 @@
-#include "obs-translator.hpp"
+#include "translation.hpp"
 #include <obs-module.h>
-#include <QCoreApplication>
-#include <cstring>
+#include <QByteArray>
 
-ObsTranslator::ObsTranslator()
+QString memo::text(const char *source)
 {
-	QCoreApplication::installTranslator(this);
-}
-ObsTranslator::~ObsTranslator()
-{
-	QCoreApplication::removeTranslator(this);
-}
-QString ObsTranslator::translate(const char *context, const char *source, const char *, int) const
-{
-	if (!context || !source)
-		return {};
-	bool owned = false;
-	for (const auto *name : {"TimestampMemo", "DockWidget", "ExportDialog", "SettingsDialog", "MarkerTableModel"})
-		owned = owned || std::strcmp(context, name) == 0;
-	if (!owned)
-		return {};
+	// OBS decodes escapes in values but keeps them in lookup keys.
 	QByteArray key(source);
-	// OBS preserves escape sequences in lookup keys (only values are decoded).
 	key.replace("\n", "\\n");
 	key.replace("\r", "\\r");
 	key.replace("\t", "\\t");
 	key.replace("\"", "\\\"");
-	const auto *text = obs_module_text(key.constData());
-	return text && std::strcmp(text, key.constData()) != 0 ? QString::fromUtf8(text) : QString();
+	const auto *translated = obs_module_text(key.constData());
+	return QString::fromUtf8(translated && key != translated ? translated : source);
 }

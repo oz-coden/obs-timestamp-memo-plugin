@@ -1,26 +1,27 @@
 #pragma once
 #include "plugin-settings.hpp"
 #include <QObject>
-#include <QSettings>
-#include <optional>
 #include <string>
+#include <utility>
+
 class PluginConfig : public QObject {
 	Q_OBJECT
 public:
-	explicit PluginConfig(QSettings::Format format = QSettings::defaultFormat()) : format_(format) {}
-	explicit PluginConfig(std::string file_path, QSettings::Format legacy_format = QSettings::defaultFormat())
-		: format_(legacy_format),
-		  file_path_(std::move(file_path))
+	explicit PluginConfig(std::string path, PluginSettings defaults = {})
+		: file_path_(std::move(path)),
+		  defaults_(std::move(defaults)),
+		  values_(defaults_)
 	{
 	}
 	bool load();
 	bool save(const PluginSettings &candidate);
 	const PluginSettings &values() const { return values_; }
+	const PluginSettings &defaults() const { return defaults_; }
 signals:
 	void configChanged();
 
 private:
+	const std::string file_path_;
+	const PluginSettings defaults_;
 	PluginSettings values_;
-	QSettings::Format format_;
-	std::optional<std::string> file_path_;
 };

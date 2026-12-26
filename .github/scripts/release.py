@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 
 
-PLATFORMS = ("windows-x64", "macos-universal", "ubuntu-24.04-x86_64")
+PLATFORMS = ("windows-x64", "macos-universal", "ubuntu-26.04-x86_64")
 DOCUMENTS = ("LICENSE", "README.md", "SPEC.md", "CHANGELOG.md", "docs")
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?")
 
@@ -37,15 +37,13 @@ def filename(spec, platform):
 
 
 def required_members(name, platform):
-    if platform == "windows-x64":
-        return (f"obs-plugins/64bit/{name}.dll", f"data/obs-plugins/{name}/locale/en-US.ini",
-                f"data/obs-plugins/{name}/locale/ja-JP.ini", "LICENSE", "README.md", "SPEC.md")
     if platform == "macos-universal":
         prefix = f"{name}.plugin/Contents"
-        return (f"{prefix}/MacOS/{name}", f"{prefix}/Resources/locale/en-US.ini",
-                f"{prefix}/Resources/locale/ja-JP.ini", "LICENSE", "README.md", "SPEC.md")
-    return (f"{name}/bin/64bit/{name}.so", f"{name}/data/locale/en-US.ini",
-            f"{name}/data/locale/ja-JP.ini", "LICENSE", "README.md", "SPEC.md")
+        binary, data = f"{prefix}/MacOS/{name}", f"{prefix}/Resources"
+    else:
+        suffix = "dll" if platform == "windows-x64" else "so"
+        binary, data = f"{name}/{name}.{suffix}", f"{name}/data"
+    return (binary, f"{data}/locale/en-US.ini", f"{data}/locale/ja-JP.ini", "LICENSE", "README.md", "SPEC.md")
 
 
 def verify_archive(path, members, is_zip=None):
@@ -80,16 +78,16 @@ def create_archive(root, platform, configuration):
     with tempfile.TemporaryDirectory() as temporary:
         staging = Path(temporary)
         if platform == "windows-x64":
-            copy_file(installed / name / "bin/64bit" / f"{name}.dll", staging / "obs-plugins/64bit" / f"{name}.dll")
-            shutil.copytree(installed / name / "data", staging / "data/obs-plugins" / name)
+            copy_file(installed / name / f"{name}.dll", staging / name / f"{name}.dll")
+            shutil.copytree(installed / name / "data", staging / name / "data")
         elif platform == "macos-universal":
             shutil.copytree(installed / f"{name}.plugin", staging / f"{name}.plugin", symlinks=True)
         else:
             libraries = list((installed / "lib").rglob(f"{name}.so"))
             if len(libraries) != 1:
                 raise ValueError(f"Expected one installed {name}.so; found {len(libraries)}")
-            copy_file(libraries[0], staging / name / "bin/64bit" / f"{name}.so")
-            shutil.copytree(installed / "share/obs/obs-plugins" / name, staging / name / "data")
+            copy_file(libraries[0], staging / name / f"{name}.so")
+            shutil.copytree(installed / "share/obs/obs-modules/plugins" / name, staging / name / "data")
         for document in DOCUMENTS:
             source = root / document
             if source.is_dir():

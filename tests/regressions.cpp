@@ -30,7 +30,7 @@
 #include <QGroupBox>
 #include <QPointer>
 #include <QLayout>
-#include <QSettings>
+#include "translation.hpp"
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -102,8 +102,7 @@ static void persistence(const QString &dir)
 		CHECK(begin(session_store, session, video.toStdString(), fps, 2560, 1440));
 		auto marker = session.add_marker(1000, 0, "日本語", "#3498db", "comment", false);
 		CHECK(session.update_marker(marker.id, "Cut", "#e74c3c", "changed", 3));
-		CHECK(session_store.append(
-			{{"op", "add"}, {"marker", SessionCodec::encode_marker(session.get_markers().front())}}));
+		CHECK(session_store.record_add(session.get_markers().front()));
 		std::string path;
 		CHECK(session_store.finish(session, true, &path));
 		CHECK(!path.empty());
@@ -137,8 +136,7 @@ static void journaling(const QString &dir)
 	CHECK(begin(first_store, first, video.toStdString(), {60000, 1001}, 1920, 1080));
 	auto marker = first.add_marker(1001, 0, "First", "#3498db", "", false);
 	CHECK(first.update_marker(marker.id, "Type 3", "#e74c3c", "persisted", 3));
-	CHECK(first_store.append(
-		{{"op", "add"}, {"marker", SessionCodec::encode_marker(first.get_markers().front())}}));
+	CHECK(first_store.record_add(first.get_markers().front()));
 	CHECK(first_store.finish(first, false));
 	QStringList before = caches(dir);
 	CHECK(before.size() == 1);
@@ -156,7 +154,7 @@ static void journaling(const QString &dir)
 	CHECK(recovered.frame_rate().num == 60000 && recovered.frame_rate().den == 1001);
 	CHECK(recovered_store.save(recovered));
 	CHECK(!QFile::exists(first_cache));
-	CHECK(caches(dir).size() == 1);
+	CHECK(caches(dir).isEmpty());
 	write_file(dir + "/torn.tmp.jsonl", original + "{\"op\":");
 	CHECK(recovered_store.recover((dir + "/torn.tmp.jsonl").toStdString(), recovered));
 	CHECK(recovered.get_markers().size() == 1);
@@ -169,13 +167,12 @@ static void journaling(const QString &dir)
 	SessionStore delayed_store((dir + "/fallback").toStdString());
 	CHECK(begin(delayed_store, delayed, "", {30000, 1001}, 1920, 1080));
 	auto early = delayed.add_marker(1000, 0, "Before path", "#3498db", "early", false);
-	CHECK(delayed_store.append({{"op", "add"}, {"marker", SessionCodec::encode_marker(early)}}));
+	CHECK(delayed_store.record_add(early));
 	QString fallback = dir + "/fallback";
 	CHECK(caches(fallback).size() == 1);
 	QString fallback_cache = fallback + "/" + caches(fallback).front();
 	delayed.set_video_path((dir + "/late.mkv").toStdString());
-	CHECK(delayed_store.append(
-		{{"op", "video_path"}, {"video_path", QString::fromStdString(delayed.video_path())}}));
+	CHECK(delayed_store.record_video_path(delayed.video_path()));
 	CHECK(recovered_store.recover(fallback_cache.toStdString(), recovered));
 	CHECK(recovered.get_markers().at(0).comment == "early");
 	CHECK(recovered.video_path() == (dir + "/late.mkv").toStdString());
@@ -452,7 +449,7 @@ static void lifecycle_and_ui(const QString &dir, QMainWindow &window)
 	FakeObs::split(dir + "/pending2.mkv", 600);
 	FakeObs::stop();
 	CHECK(controller.session().video_path() == (dir + "/pending2.mkv").toStdString());
-	CHECK(QFile::exists(dir + "/pending1.json") && QFile::exists(dir + "/pending2.json"));
+	CHECK(QFile::exists(dir + "/pending1.json") && !QFile::exists(dir + "/pending2.json"));
 	QPointer<DockWidget> removed_content = qobject_cast<DockWidget *>(FakeObs::dock()->widget());
 	obs_module_unload();
 	CHECK(removed_content.isNull());
@@ -555,10 +552,10 @@ static void presentation_time(const QString &dir, QMainWindow &window)
 	FakeObs::reset(&window, dir + "/fallback");
 }
 
-static void notification_severity()
+static void notification_severity(const QString &dir)
 {
 	QMainWindow window;
-	PluginConfig config(QSettings::IniFormat);
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	auto settings = config.values();
 	settings.show_status_bar_notification = false;
 	CHECK(config.save(settings));
@@ -586,11 +583,12 @@ static void global_hotkeys(const QString &dir, QMainWindow &window)
 		bridge.initialize();
 		CHECK(FakeObs::recording_output_queries() == 0);
 		FakeObs::load_scene_hotkeys("LEGACY");
-		CHECK(FakeObs::hotkey_binding(0) == "LEGACY");
-		CHECK(QFile::exists(home + "/hotkeys.json"));
+		CHECK(FakeObs::hotkey_binding(0).isEmpty());
+		CHECK(!QFile::exists(home + "/hotkeys.json"));
 		FakeObs::set_hotkey_binding(0, "GLOBAL");
 		FakeObs::set_hotkey_binding(4, "FOCUS");
 		FakeObs::save_scene_hotkeys();
+		CHECK(QFile::exists(home + "/hotkeys.json"));
 		FakeObs::load_scene_hotkeys("DIFFERENT-COLLECTION");
 		CHECK(FakeObs::hotkey_binding(0) == "GLOBAL");
 		CHECK(FakeObs::hotkey_binding(4) == "FOCUS");
@@ -731,13 +729,17 @@ static void localization(const QString &dir, QMainWindow &window)
 	auto *content = qobject_cast<DockWidget *>(FakeObs::dock()->widget());
 	CHECK(content->windowTitle().contains(QString::fromUtf8("マーカー")));
 	CHECK(FakeObs::hotkey_description(4).contains(QString::fromUtf8("フォーカス")));
-	CHECK(QCoreApplication::translate("TimestampMemo", "Unknown English fallback") == "Unknown English fallback");
-	CHECK(QCoreApplication::translate("OtherPlugin", "Settings") == "Settings");
-	CHECK(QCoreApplication::translate("TimestampMemo", "Field '%1': expected %2; actual %3.")
-		      .contains(QString::fromUtf8("実際の値")));
-	CHECK(QCoreApplication::translate("ExportDialog", "Failed to write to:\n%1")
-		      .contains(QString::fromUtf8("書き込めません")));
-	PluginConfig config(QSettings::IniFormat);
+	CHECK(memo::text("Unknown English fallback") == "Unknown English fallback");
+	CHECK(QCoreApplication::translate("SettingsDialog", "Settings") == "Settings");
+	CHECK(memo::text("JSON File") == "JSONファイル");
+	const auto buttons = content->findChildren<QPushButton *>();
+	for (const auto *label : {"マーカー1", "チャプター", "ハイライト", "カット / 編集", "エクスポート..."}) {
+		CHECK(std::any_of(buttons.begin(), buttons.end(),
+				  [label](auto *button) { return button->text().contains(QString::fromUtf8(label)); }));
+	}
+	CHECK(memo::text("Field '%1': expected %2; actual %3.").contains(QString::fromUtf8("実際の値")));
+	CHECK(memo::text("Failed to write to:\n%1").contains(QString::fromUtf8("書き込めません")));
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	SettingsDialog settings(config);
 	CHECK(settings.windowTitle().contains(QString::fromUtf8("設定")));
 	auto *table = content->findChild<QTableView *>();
@@ -746,10 +748,10 @@ static void localization(const QString &dir, QMainWindow &window)
 	FakeObs::start(dir + "/localized.mkv");
 	CHECK(content->controller().trigger_quick_marker(0));
 	CHECK(window.statusBar()->currentMessage().contains(QString::fromUtf8("記録しました")));
-	CHECK(content->controller().session().get_markers().front().label == "Marker 1");
+	CHECK(content->controller().session().get_markers().front().label == "マーカー1");
 	FakeObs::stop();
 	obs_module_unload();
-	CHECK(QCoreApplication::translate("TimestampMemo", "Settings") == "Settings");
+	CHECK(QCoreApplication::translate("SettingsDialog", "Settings") == "Settings");
 	FakeObs::reset(&window, dir + "/fallback");
 }
 
@@ -765,14 +767,11 @@ int main(int argc, char **argv)
 	QTemporaryDir dir(QDir::currentPath() + "/regression-data-XXXXXX");
 	if (!dir.isValid())
 		return 1;
-	QSettings::setDefaultFormat(QSettings::IniFormat);
-	QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path() + "/settings");
-	QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, dir.path() + "/settings");
 	QMainWindow window;
 	FakeObs::reset(&window, dir.path() + "/fallback");
 	try {
 		unsaved_menu_document_changes(dir.path(), window);
-		notification_severity();
+		notification_severity(dir.path());
 		presentation_time(dir.path(), window);
 		localization(dir.path(), window);
 		edit_actions(dir.path(), window);

@@ -4,14 +4,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/common/bootstrap.cmake" NO_POLICY_SCO
 
 project(${_name} VERSION ${PLUGIN_VERSION_NUMERIC})
 
-option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
-option(ENABLE_QT "Use Qt functionality" ON)
-
 add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/EHsc>)
-
-if(NOT ENABLE_FRONTEND_API OR NOT ENABLE_QT)
-  message(FATAL_ERROR "Timestamp Memo requires ENABLE_FRONTEND_API=ON and ENABLE_QT=ON")
-endif()
 
 include(compilerconfig)
 include(defaults)
@@ -36,41 +29,41 @@ target_include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
 )
 
-find_package(libobs REQUIRED)
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::libobs)
-
-if(TARGET plugin-support)
-  target_link_libraries(plugin-support PRIVATE OBS::libobs)
-endif()
-
-if(ENABLE_FRONTEND_API)
-  find_package(obs-frontend-api REQUIRED)
-  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::obs-frontend-api)
-endif()
-
-if(ENABLE_QT)
-  find_package(Qt6 COMPONENTS Core Gui Widgets REQUIRED)
-  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
-  target_compile_options(
-    ${CMAKE_PROJECT_NAME}
-    PRIVATE $<$<C_COMPILER_ID:Clang,AppleClang>:-Wno-quoted-include-in-framework-header -Wno-comma>
-  )
-  set_target_properties(
-    ${CMAKE_PROJECT_NAME}
-    PROPERTIES AUTOMOC ON AUTOUIC ON AUTORCC ON
-  )
+find_package(libobs 33 CONFIG REQUIRED)
+find_package(obs-frontend-api 33 CONFIG REQUIRED)
+find_package(Qt6 COMPONENTS Core Gui Widgets REQUIRED)
+target_link_libraries(
+  ${CMAKE_PROJECT_NAME}
+  PRIVATE OBS::libobs OBS::obs-frontend-api Qt6::Core Qt6::Gui Qt6::Widgets
+)
+target_link_libraries(plugin-support PRIVATE OBS::libobs)
+target_compile_options(
+  ${CMAKE_PROJECT_NAME}
+  PRIVATE $<$<C_COMPILER_ID:Clang,AppleClang>:-Wno-quoted-include-in-framework-header -Wno-comma>
+)
+set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES AUTOMOC ON)
+if(XCODE)
+  # Xcode exports deployment targets for multiple platforms during script phases.
+  # Avoid invoking clang without a target triple to generate moc_predefs.h.
+  set_property(TARGET ${CMAKE_PROJECT_NAME} PROPERTY AUTOMOC_COMPILER_PREDEFINES OFF)
 endif()
 
 target_sources(
   ${CMAKE_PROJECT_NAME}
   PRIVATE
-    src/application/plugin-runtime.hpp
-    src/application/plugin-runtime.cpp
+    src/persistence/unsaved-documents.cpp
+    src/persistence/unsaved-documents.hpp
+    src/exporters/auto-export.cpp
+    src/exporters/auto-export.hpp
+    src/obs/plugin-runtime.hpp
+    src/obs/plugin-runtime.cpp
     src/application/recording-gateway.hpp
     src/core/plugin-settings.hpp
     src/core/recording-timeline.hpp
     src/persistence/session-codec.hpp
     src/persistence/session-codec.cpp
+    src/persistence/session-journal.hpp
+    src/persistence/session-journal.cpp
     src/persistence/session-store.hpp
     src/persistence/session-store.cpp
     src/exporters/text-formats.hpp
@@ -108,6 +101,7 @@ target_sources(
     src/exporters/xml-exporter.cpp
     src/obs/obs-bridge.hpp
     src/obs/obs-bridge.cpp
+    src/application/translation.hpp
     src/obs/obs-translator.cpp
     src/obs/status-notifier.hpp
     src/obs/status-notifier.cpp

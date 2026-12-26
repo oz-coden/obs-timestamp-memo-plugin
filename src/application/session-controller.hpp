@@ -1,5 +1,5 @@
 #pragma once
-#include <QCoreApplication>
+#include "translation.hpp"
 
 #include "memo-marker.hpp"
 #include "recording-session.hpp"
@@ -16,14 +16,10 @@
 #include "recording-gateway.hpp"
 #include "notification.hpp"
 #include "marker-edit-history.hpp"
+#include "unsaved-documents.hpp"
+
 class PluginConfig;
 class ExporterRegistry;
-
-struct UnsavedDocument {
-	uint64_t id = 0;
-	std::string title, recovery_path, journal_path;
-	std::optional<RecordingSession> memory;
-};
 
 class SessionController : public QObject {
 	Q_OBJECT
@@ -32,16 +28,17 @@ public:
 	SessionController(RecordingGateway &bridge, PluginConfig &config, SessionStore &store,
 			  ExporterRegistry &exporters);
 	~SessionController() override;
-	void notify(const std::string &message, int timeout = 3000,
+	void notify(const QString &message, int timeout = 3000,
 		    NotificationSeverity severity = NotificationSeverity::Info)
 	{
-		emit notificationRequested(QCoreApplication::translate("TimestampMemo", message.c_str()), timeout,
-					   severity);
+		emit notificationRequested(message, timeout, severity);
 	}
-	void warn(const std::string &message, int timeout = 5000)
+	void notify(const char *key, int timeout = 3000) { notify(memo::text(key), timeout); }
+	void warn(const QString &message, int timeout = 5000)
 	{
 		notify(message, timeout, NotificationSeverity::Warning);
 	}
+	void warn(const char *key, int timeout = 5000) { warn(memo::text(key), timeout); }
 	QString document_title() const;
 
 	void initialize();
@@ -72,16 +69,16 @@ public:
 	bool load_from_json(const std::string &path);
 	const QString &document_error() const { return document_error_; }
 	bool recover_from_cache(const std::string &cache_path);
-	const std::vector<UnsavedDocument> &unsaved_documents() const { return unsaved_documents_; }
-	bool has_unsaved_current() const { return document_unsaved_ && (!is_recording() || capture_blocked_); }
-	bool can_stamp() const { return is_recording() && !capture_blocked_; }
-	bool read_unsaved_document(uint64_t id, RecordingSession &document) const;
+	const std::vector<UnsavedDocument> &unsaved_documents() const { return unsaved_.entries(); }
+	bool has_unsaved_current() const { return document_unsaved_ && (!is_recording() || capture_blocked()); }
+	bool can_stamp() const { return is_recording() && !capture_blocked(); }
+	bool read_unsaved_document(uint64_t id, RecordingSession &document) const
+	{
+		return unsaved_.read(id, document);
+	}
 	bool save_unsaved_document(uint64_t id, const std::string &path);
 	bool save_current_document(const std::string &path);
 	bool discard_unsaved_document(uint64_t id);
-
-	// Auto export
-	bool perform_auto_export(const std::string &base_video_path);
 
 	// Periodic / Polling
 	void check_recording_file_changed();
@@ -109,9 +106,16 @@ private:
 	void onRecordingPaused();
 	void onRecordingUnpaused();
 	void onRecordingStopped();
+	struct SegmentResult {
+		std::string json_path;
+		bool empty = false;
+		bool ok = false;
+	};
+	SegmentResult finish_segment();
 	void onRecordingFileSplit(const QString &path, uint64_t frame_offset);
 	void persist_edits();
 	void check_journal();
+	void resolve_path(const std::string &path);
 	RecordingSnapshot poll_recording_state();
 
 	RecordingSession session_;
@@ -129,16 +133,20 @@ private:
 	void record_edit(MarkerEditHistory::Command command);
 	bool apply_history(bool forward);
 	MarkerEditHistory history_;
-	void journal_update(uint32_t id);
-	void start_document(const std::string &path, const VideoFrameRate &fps, uint32_t width, uint32_t height,
-			    std::vector<MemoMarker> markers = {});
+	enum class DocumentSource { Json, Journal };
+	bool open_document(const std::string &path, DocumentSource source);
+	void start_document(const RecordingSnapshot &capture, std::vector<MemoMarker> markers = {});
 	bool initialized_ = false;
 	bool journal_warning_shown_ = false;
-	std::vector<UnsavedDocument> unsaved_documents_;
-	uint64_t next_unsaved_id_ = 1;
-	bool document_unsaved_ = false, capture_blocked_ = false;
-	bool journal_current_ = false;
+	UnsavedDocuments unsaved_;
+	bool document_unsaved_ = false;
+	// Waiting retains a previous document. A suspended split already owns
+	// the current segment, including any markers moved across its boundary.
+	enum class Capture { Enabled, WaitingForDocument, Suspended };
+	Capture capture_state_ = Capture::Enabled;
+	bool capture_blocked() const { return capture_state_ != Capture::Enabled; }
 	RecordingSnapshot pending_capture_;
 	bool preserve_current_document(bool split_partition = false);
 	void resume_capture();
+	void warn_capture_suspended();
 };

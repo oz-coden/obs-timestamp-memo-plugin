@@ -64,54 +64,26 @@ uint64_t TimecodeHelper::frame_index_to_ms(uint64_t frame_index, const VideoFram
 
 std::string TimecodeHelper::frame_index_to_smpte(uint64_t frame_index, const VideoFrameRate &fps, bool force_ndf)
 {
-	bool use_df = !force_ndf && fps.is_drop_frame();
-	char buf[32];
-
+	const bool use_df = !force_ndf && fps.is_drop_frame();
+	const auto base = fps.valid() ? static_cast<uint64_t>(std::round(fps.fps())) : 30;
+	// Each full ten-minute block is an exact number of nominal seconds.
+	// Keep that part separate so adding skipped labels cannot overflow.
+	uint64_t seconds = 0;
 	if (use_df) {
-		double nominal_fps = std::round(fps.fps());
-		uint64_t drop_frames = 2;
-		if (nominal_fps >= 50.0) {
-			drop_frames = 4;
-		}
-
-		uint64_t frames_per_minute = static_cast<uint64_t>(nominal_fps * 60) - drop_frames;
-		uint64_t frames_per_10minutes = frames_per_minute * 10 + drop_frames;
-
-		uint64_t d = frame_index / frames_per_10minutes;
-		uint64_t m = frame_index % frames_per_10minutes;
-
-		uint64_t adjusted_frame = frame_index;
-		if (m > drop_frames) {
-			adjusted_frame += (drop_frames * 9 * d) + drop_frames * ((m - drop_frames) / frames_per_minute);
-		} else {
-			adjusted_frame += (drop_frames * 9 * d);
-		}
-
-		uint64_t base_fps = static_cast<uint64_t>(nominal_fps);
-		uint64_t ff = adjusted_frame % base_fps;
-		uint64_t ss = (adjusted_frame / base_fps) % 60;
-		uint64_t mm = (adjusted_frame / (base_fps * 60)) % 60;
-		uint64_t hh = adjusted_frame / (base_fps * 3600);
-
-		std::snprintf(buf, sizeof(buf), "%02llu:%02llu:%02llu;%02llu", static_cast<unsigned long long>(hh),
-			      static_cast<unsigned long long>(mm), static_cast<unsigned long long>(ss),
-			      static_cast<unsigned long long>(ff));
-	} else {
-		uint64_t nominal_fps = static_cast<uint64_t>(std::round(fps.fps()));
-		if (nominal_fps == 0)
-			nominal_fps = 30;
-
-		uint64_t ff = frame_index % nominal_fps;
-		uint64_t ss = (frame_index / nominal_fps) % 60;
-		uint64_t mm = (frame_index / (nominal_fps * 60)) % 60;
-		uint64_t hh = frame_index / (nominal_fps * 3600);
-
-		std::snprintf(buf, sizeof(buf), "%02llu:%02llu:%02llu:%02llu", static_cast<unsigned long long>(hh),
-			      static_cast<unsigned long long>(mm), static_cast<unsigned long long>(ss),
-			      static_cast<unsigned long long>(ff));
+		const uint64_t drop = base >= 50 ? 4 : 2;
+		const auto minute = base * 60 - drop;
+		const auto block = minute * 10 + drop;
+		seconds = (frame_index / block) * 600;
+		frame_index %= block;
+		if (frame_index > drop)
+			frame_index += drop * ((frame_index - drop) / minute);
 	}
-
-	return std::string(buf);
+	seconds += frame_index / base;
+	char buf[48];
+	std::snprintf(buf, sizeof(buf), "%02llu:%02u:%02u%c%02u", static_cast<unsigned long long>(seconds / 3600),
+		      static_cast<unsigned>((seconds / 60) % 60), static_cast<unsigned>(seconds % 60),
+		      use_df ? ';' : ':', static_cast<unsigned>(frame_index % base));
+	return buf;
 }
 
 std::string TimecodeHelper::ms_to_smpte(uint64_t ms, const VideoFrameRate &fps, bool force_ndf)

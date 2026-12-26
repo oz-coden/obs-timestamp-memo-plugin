@@ -41,10 +41,10 @@ and resource limits.
 
 | Item | Requirement |
 |---|---|
-| Host | OBS Studio 31.x or later with its Qt6 frontend |
+| Host | OBS Studio 33 (built against 33.0.3) with its Qt6 frontend |
 | Windows package | Windows x64; use the matching x64 OBS installation |
 | macOS package | Universal bundle for Apple Silicon and Intel; an OS supported by OBS |
-| Linux package | Ubuntu 24.04 x86_64 build; compatible native OBS/Qt6 libraries |
+| Linux package | Ubuntu 26.04 x86_64 build; compatible native OBS/Qt6 libraries |
 
 OBS supplies the frontend and Qt runtime; installing a separate Qt SDK is not
 part of the normal plugin installation. The CI builds and automated tests do not
@@ -62,26 +62,18 @@ Close OBS before installing or updating the plugin.
 
 ### Windows
 
-1. Download `obs-timestamp-memo-<version>-windows-x64.zip` and extract it to a
-   temporary folder.
-2. Locate the OBS installation folder. A standard installation is
-   `C:\Program Files\obs-studio`; it contains `bin`, `data` and `obs-plugins`.
-   For portable OBS, use that installation's root folder.
-3. Copy the archive's **`obs-plugins`** and **`data`** folders into the OBS root.
-   Merge the folders and replace this plugin's old files when updating; retain
-   other plugins and OBS files.
-4. Check that these files exist under the OBS root:
+1. Extract `obs-timestamp-memo-<version>-windows-x64.zip`.
+2. Copy the **entire** `obs-timestamp-memo` folder into `C:\ProgramData\obs-studio\plugins\`.
+   For portable OBS, use the `plugins` folder in the portable OBS root.
+3. Check these paths relative to the destination folder.
 
    ```text
-   obs-plugins/64bit/obs-timestamp-memo.dll
-   data/obs-plugins/obs-timestamp-memo/locale/en-US.ini
-   data/obs-plugins/obs-timestamp-memo/locale/ja-JP.ini
+   obs-timestamp-memo/obs-timestamp-memo.dll
+   obs-timestamp-memo/data/locale/en-US.ini
+   obs-timestamp-memo/data/locale/ja-JP.ini
    ```
 
-5. Start OBS and enable **Timestamp Memo & Markers** from the **Docks** menu.
-
-The installation folder may require administrator permission. Avoid installing a
-second copy into another plugin directory when updating an existing installation.
+4. Restart OBS and select **Docks → Timestamp Memo & Markers**.
 
 ### macOS
 
@@ -102,34 +94,36 @@ notarized; see [SPEC.md](SPEC.md#compatibility-and-verification).
 
 ### Linux: native OBS installation
 
-1. Download `obs-timestamp-memo-<version>-ubuntu-24.04-x86_64.tar.xz` and extract it.
+1. Download `obs-timestamp-memo-<version>-ubuntu-26.04-x86_64.tar.xz` and extract it.
 2. From the extracted directory, copy the plugin folder to your OBS plugin root:
 
    ```sh
-   plugin_root="${XDG_CONFIG_HOME:-$HOME/.config}/obs-studio/plugins"
+   plugin_root="${XDG_DATA_HOME:-$HOME/.local/share}/obs-studio/plugins"
    mkdir -p "$plugin_root"
    cp -a obs-timestamp-memo "$plugin_root/"
    ```
 
-3. Check the resulting layout (with the default configuration root):
+3. Check the resulting layout (with the default data directory):
 
    ```text
-   ~/.config/obs-studio/plugins/obs-timestamp-memo/bin/64bit/obs-timestamp-memo.so
-   ~/.config/obs-studio/plugins/obs-timestamp-memo/data/locale/en-US.ini
-   ~/.config/obs-studio/plugins/obs-timestamp-memo/data/locale/ja-JP.ini
+   ~/.local/share/obs-studio/plugins/obs-timestamp-memo/obs-timestamp-memo.so
+   ~/.local/share/obs-studio/plugins/obs-timestamp-memo/data/locale/en-US.ini
+   ~/.local/share/obs-studio/plugins/obs-timestamp-memo/data/locale/ja-JP.ini
    ```
 
 4. Start OBS and enable the dock from **Docks**.
 
-This build targets Ubuntu 24.04 and a native OBS installation. Flatpak, Snap and
+This build targets Ubuntu 26.04 and a native OBS installation. Flatpak, Snap and
 other distributions can require different paths and compatible builds; the above
 archive is not verified for those environments.
 
 ### Update or uninstall
 
-Back up plugin settings and recovery data before updating; their locations are
-listed in [SPEC.md](SPEC.md#configuration-and-storage). Close OBS, replace the
-plugin files using the same installation method, then reopen OBS.
+This build reads version 2 settings and version 2.0.0 documents and journals.
+Before upgrading, use the previous build to export any needed notes and back up
+[settings and recovery data](SPEC.md#configuration-and-storage). Close OBS and
+remove the previous plugin binary and its locale directory before installing
+the new folder. Configure marker preferences and hotkeys in OBS.
 
 To uninstall, close OBS and remove only this plugin's DLL/data directories or
 `.plugin` bundle/plugin folder. Settings and saved JSON documents remain separate
@@ -145,8 +139,9 @@ from the binaries. Do not delete recovery files before saving needed documents.
 4. Use **Undo / Redo** or the platform-standard shortcuts to undo marker edits.
    Text inputs retain their own text-editing shortcuts. Delete/Backspace deletes
    the selected marker when the table has focus.
-5. Stop recording. Automatic JSON saving is enabled by default and writes beside
-   the video. **Export** lets you choose another format or destination.
+5. Stop recording. By default, each recording segment with markers gets a JSON
+   file beside its video. Empty segments produce no automatic exports, even if
+   all markers were removed before stopping. Use **Export** to choose a format or destination.
 6. If **Unsaved (N)** appears, choose a document and use **Save JSON as** to keep
    it permanently. **Discard** deletes that document's recovery files after
    confirmation.
@@ -176,6 +171,9 @@ for that. Warnings remain visible even when ordinary notifications are off.
 
 ## Troubleshooting
 
+- **Missing Japanese text** — Select Japanese in OBS and check the plugin's
+  `data/locale/ja-JP.ini` (on macOS, `Contents/Resources/locale/ja-JP.ini` inside
+  the bundle). Restart OBS. Custom labels and existing markers keep their text.
 - **The dock is missing:** check that the package matches your OS/architecture,
   both the binary and locale files are installed, and OBS was restarted. Open
   **Help → Log Files → View Current Log** and search for `obs-timestamp-memo` or
@@ -244,10 +242,10 @@ Qt6. The build and packaging structure is based on
 
 | 項目 | 条件 |
 |---|---|
-| OBS | Qt6フロントエンドを使用するOBS Studio 31.x以降 |
+| OBS | Qt6フロントエンドを使用するOBS Studio 33（ビルド対象は33.0.3） |
 | Windows配布物 | Windows x64とx64版OBS |
 | macOS配布物 | Apple Silicon・Intel共通。OBSが対応するmacOS |
-| Linux配布物 | Ubuntu 24.04 x86_64向け。互換性のあるネイティブ版OBS・Qt6が必要 |
+| Linux配布物 | Ubuntu 26.04 x86_64向け。互換性のあるネイティブ版OBS・Qt6が必要 |
 
 通常の導入では、Qt SDKを別途インストールする必要はありません。CIでのビルド・自動テストは、
 実際のOBSでの録画確認とは別です。[互換性・検証状況](SPEC.md#互換性検証状況)も参照してください。
@@ -262,24 +260,18 @@ Qt6. The build and packaging structure is based on
 
 #### Windows
 
-1. `obs-timestamp-memo-<version>-windows-x64.zip`をダウンロードし、一時フォルダへ展開します。
-2. OBSのインストール先を開きます。通常は`C:\Program Files\obs-studio`です。
-   `bin`・`data`・`obs-plugins`が並ぶ階層を使います。ポータブル版では、そのOBSのルートを使います。
-3. 展開した**`obs-plugins`と`data`**をOBSのルートへコピーします。
-   フォルダを結合し、更新時はこのプラグインの旧ファイルを上書きします。
-   OBS本体や他のプラグインのファイルは残してください。
-4. 次の配置になっていることを確認します。
+1. `obs-timestamp-memo-<version>-windows-x64.zip`を展開します。
+2. **`obs-timestamp-memo`フォルダごと** `C:\ProgramData\obs-studio\plugins\` にコピーします。
+   ポータブル版では、OBSのルートにある`plugins`フォルダを使います。
+3. コピー先を基準に、次の3ファイルがあることを確認します。
 
    ```text
-   obs-plugins/64bit/obs-timestamp-memo.dll
-   data/obs-plugins/obs-timestamp-memo/locale/en-US.ini
-   data/obs-plugins/obs-timestamp-memo/locale/ja-JP.ini
+   obs-timestamp-memo/obs-timestamp-memo.dll
+   obs-timestamp-memo/data/locale/en-US.ini
+   obs-timestamp-memo/data/locale/ja-JP.ini
    ```
 
-5. OBSを起動し、**ドック → Timestamp Memo / マーカー**を表示します。
-
-コピー先によっては管理者権限が必要です。更新時は既存の導入先を使い、別のプラグインフォルダへ
-同じプラグインを重複配置しないようにしてください。
+4. OBSを再起動し、**ドック → Timestamp Memo / マーカー**を選びます。
 
 #### macOS
 
@@ -299,11 +291,11 @@ Apple Silicon・Intel共通のバンドルです。配布物はDeveloper ID署�
 
 #### Linux：ネイティブ版OBS
 
-1. `obs-timestamp-memo-<version>-ubuntu-24.04-x86_64.tar.xz`を取得して展開します。
-2. 展開先で次を実行し、プラグインフォルダをOBSの設定ディレクトリへコピーします。
+1. `obs-timestamp-memo-<version>-ubuntu-26.04-x86_64.tar.xz`を取得して展開します。
+2. 展開先で次を実行し、プラグインフォルダをOBSのプラグインディレクトリへコピーします。
 
    ```sh
-   plugin_root="${XDG_CONFIG_HOME:-$HOME/.config}/obs-studio/plugins"
+   plugin_root="${XDG_DATA_HOME:-$HOME/.local/share}/obs-studio/plugins"
    mkdir -p "$plugin_root"
    cp -a obs-timestamp-memo "$plugin_root/"
    ```
@@ -311,20 +303,22 @@ Apple Silicon・Intel共通のバンドルです。配布物はDeveloper ID署�
 3. 標準設定では、次の配置になります。
 
    ```text
-   ~/.config/obs-studio/plugins/obs-timestamp-memo/bin/64bit/obs-timestamp-memo.so
-   ~/.config/obs-studio/plugins/obs-timestamp-memo/data/locale/en-US.ini
-   ~/.config/obs-studio/plugins/obs-timestamp-memo/data/locale/ja-JP.ini
+   ~/.local/share/obs-studio/plugins/obs-timestamp-memo/obs-timestamp-memo.so
+   ~/.local/share/obs-studio/plugins/obs-timestamp-memo/data/locale/en-US.ini
+   ~/.local/share/obs-studio/plugins/obs-timestamp-memo/data/locale/ja-JP.ini
    ```
 
 4. OBSを起動し、ドックメニューから表示します。
 
-この配布物はUbuntu 24.04のネイティブ版OBS向けです。Flatpak・Snap・他ディストリビューションでは
+この配布物はUbuntu 26.04のネイティブ版OBS向けです。Flatpak・Snap・他ディストリビューションでは
 配置先や依存ライブラリが異なる場合があり、この配布物での動作は未検証です。
 
 #### 更新・アンインストール
 
-更新前に設定・復旧データをバックアップしてください。保存先は[SPEC.md](SPEC.md#設定保存先)に記載しています。
-OBS終了後、導入時と同じ場所のプラグインファイルを差し替えます。
+この版で読み込めるのは設定形式2、JSON・復旧ジャーナル形式2.0.0です。
+更新前に旧版で必要なメモをCSVなどに書き出し、[設定と復旧データ](SPEC.md#設定保存先)をバックアップしてください。
+OBSを終了してから旧版のプラグイン本体と翻訳ファイルを取り除き、新しいフォルダを配置します。
+起動後にマーカー設定とホットキーを確認してください。
 
 削除する場合もOBSを終了し、このプラグインのDLL・データフォルダ、`.plugin`バンドル、
 またはプラグインフォルダだけを取り除きます。設定・保存済みJSONはバイナリとは別に残ります。
@@ -339,7 +333,9 @@ OBS終了後、導入時と同じ場所のプラグインファイルを差し�
    コピー・削除ができます。
 4. **Undo/Redo**またはOS標準のショートカットで編集を戻せます。文字入力中は入力欄自身のUndoが優先します。
    表にフォーカスがある状態でDelete/Backspaceを押すと、選択マーカーを削除します。
-5. 録画を停止します。初期設定では動画の隣にJSONを自動保存します。**Export**から形式や保存先を選ぶこともできます。
+5. 録画を停止します。初期設定ではマーカーのある録画区間だけ、動画の隣にJSONを保存します。
+   分割時や停止時にマーカーが0件なら、全削除した場合も含め、自動出力を行いません。
+   **エクスポート**から形式や保存先を選べます。
 6. **未保存 (N)**が表示された場合は、対象文書から**JSONを別名保存**して恒久保存します。
    **破棄**は確認後にその文書の復旧ファイルを削除します。
 
@@ -355,17 +351,20 @@ CSVなどの任意の出力形式を読み込む機能ではありません。�
 
 | 設定 | 内容 | 初期値 |
 |---|---|---|
-| マーカースロット | 4ボタンのラベル・色 | Marker 1 / Chapter / Highlight / Cut / Edit |
+| マーカースロット | 4ボタンのラベル・色 | マーカー1、チャプター、ハイライト、カット / 編集 |
 | JSON自動保存 | 停止・分割時と、その後の編集で最終状態を保存 | ON |
 | その他の自動出力 | 停止・分割時に選んだ形式も出力 | OFF |
 | 通常のステータス通知 | 成功・録画状態の通知 | ON |
 
 JSON自動保存がOFFでも復旧ジャーナルは更新され、明示的に保存・破棄するまで**未保存**に残ります。
-通常のExportはスナップショットの出力であり、未保存状態を解除しません。
+通常のエクスポートはスナップショットの出力であり、未保存状態を解除しません。
 救済を確定する場合は**未保存 → JSONを別名保存**を使います。通常通知をOFFにしても警告は表示されます。
 
 ### トラブル対応
 
+- **日本語にならない場合**はOBSの言語を日本語にし、プラグインの`data/locale/ja-JP.ini`
+  （macOSではバンドル内の`Contents/Resources/locale/ja-JP.ini`）を確認してOBSを再起動します。
+  変更したラベルや打刻済みのマーカー名は言語を切り替えても変わりません。
 - **ドックが見つからない：** OS・CPU構成に合った配布物か、バイナリと翻訳ファイルの両方を配置したか、
   OBSを再起動したかを確認します。**ヘルプ → ログファイル → 現在のログを表示**で
   `obs-timestamp-memo`や`Timestamp Memo`を検索すると、読み込みエラーを確認できます。
