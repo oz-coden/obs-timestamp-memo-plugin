@@ -9,7 +9,7 @@
 #include <QFileInfo>
 #include <QCoreApplication>
 #include <QEvent>
-#include <algorithm>
+#include <utility>
 
 bool SessionController::preserve_current_document(bool split_partition)
 {
@@ -196,36 +196,32 @@ bool SessionController::trigger_quick_marker(int type_index, const std::string &
 		return false;
 	}
 
-	if (type_index < 0 || type_index >= 4) {
-		type_index = 0;
-	}
-
-	const auto &cfg = config_.values();
-	std::string label = cfg.marker_types[type_index].label;
-	std::string color = cfg.marker_types[type_index].color;
-	bool paused = is_paused();
-
-	MemoMarker m = session_.add_marker_at_frame(
-		current_frame(capture.presentation_ns), type_index, label, color, comment, paused,
-		QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString());
-	if (!m.id) {
+	const auto result = editor_.stamp(current_frame(capture.presentation_ns), type_index, comment, is_paused(),
+					  QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString(),
+					  config_.values().marker_types);
+	if (result.status == MarkerEditor::Status::IdExhausted) {
 		warn("Marker ID range exhausted. Save this document before starting a new one.", 5000);
 		return false;
 	}
+	if (result.changes.empty())
+		return false;
+	const auto row = result.changes.front().row;
+	const auto marker = session_.get_markers()[row];
 	store_.record_stamp(session_);
 	document_unsaved_ = true;
-	++document_revision_;
-	int row = static_cast<int>(session_.get_markers().size()) - 1;
-	record_edit({{static_cast<size_t>(row), std::nullopt, m}});
+	const auto revision = ++document_revision_;
+	publish_history(result.status);
 
-	std::string tc = m.active_timecode(session_.frame_rate());
 	const auto msg = memo::text("[%1] %2%3 Recorded")
-				 .arg(QString::fromStdString(label), QString::fromStdString(tc),
-				      paused ? memo::text(" (Paused)") : QString());
+				 .arg(QString::fromStdString(marker.label),
+				      QString::fromStdString(marker.active_timecode(session_.frame_rate())),
+				      marker.is_paused ? memo::text(" (Paused)") : QString());
 	notify(msg, 3000);
 	check_journal();
-
-	emit markerAdded(m, row);
+	if (revision == document_revision_)
+		emit markerAdded(marker, static_cast<int>(row));
+	else
+		emit markersReset(session_.get_markers(), session_.frame_rate());
 	return true;
 }
 
@@ -236,88 +232,82 @@ bool SessionController::add_memo_marker(const std::string &comment, int type_ind
 
 bool SessionController::update_marker_type(uint32_t id, int type)
 {
-	if (type < 0 || type >= 4)
-		type = 0;
-	for (const auto &marker : session_.get_markers())
-		if (marker.id == id) {
-			auto candidate = marker;
-			candidate.type_index = type;
-			if (marker.type_index >= 0 && marker.type_index < 4 &&
-			    marker.label == config_.values().marker_types[marker.type_index].label)
-				candidate.label = config_.values().marker_types[type].label;
-			candidate.color = config_.values().marker_types[type].color;
-			return apply_marker_update(candidate);
-		}
-	return false;
+	return finish_edit(editor_.update_type(id, type, config_.values().marker_types));
 }
+
 bool SessionController::update_marker_data(uint32_t id, const std::string &label, const std::string &color,
 					   const std::string &comment)
 {
-	for (const auto &marker : session_.get_markers())
-		if (marker.id == id) {
-			auto candidate = marker;
-			candidate.label = label;
-			candidate.comment = comment;
-			if (!color.empty())
-				candidate.color = color;
-			return apply_marker_update(candidate);
-		}
-	return false;
-}
-bool SessionController::apply_marker_update(const MemoMarker &candidate)
-{
-	const auto &markers = session_.get_markers();
-	for (size_t row = 0; row < markers.size(); ++row)
-		if (markers[row].id == candidate.id) {
-			const auto previous = markers[row];
-			if (!session_.update_marker(candidate.id, candidate.label, candidate.color, candidate.comment,
-						    candidate.type_index))
-				return false;
-			if (timeline_.active())
-				store_.record_update(candidate);
-			record_edit({{row, previous, candidate}});
-			++document_revision_;
-			persist_edits();
-			emit markerUpdated(candidate, static_cast<int>(row));
-			return true;
-		}
-	return false;
+	return finish_edit(editor_.update_data(id, label, color, comment));
 }
 
 bool SessionController::delete_marker(uint32_t id)
 {
-	const auto &markers = session_.get_markers();
-	for (size_t i = 0; i < markers.size(); ++i) {
-		if (markers[i].id == id) {
-			const auto previous = markers[i];
-			session_.delete_marker(id);
-			record_edit({{i, previous, std::nullopt}});
-			++document_revision_;
-			if (timeline_.active())
-				store_.record_delete(id);
-			persist_edits();
-			emit markerRemoved(id, static_cast<int>(i));
-			return true;
-		}
-	}
-	return false;
+	return finish_edit(editor_.remove(id));
 }
 
 void SessionController::clear_markers()
 {
-	MarkerEditHistory::Command command;
+	finish_edit(editor_.clear());
+}
+
+bool SessionController::undo()
+{
+	return finish_edit(editor_.undo(), true);
+}
+
+bool SessionController::redo()
+{
+	return finish_edit(editor_.redo(), true);
+}
+
+void SessionController::publish_history(MarkerEditor::Status status)
+{
+	if (status == MarkerEditor::Status::HistoryLimit)
+		warn("This edit exceeds the Undo history limit. Earlier Undo history was cleared.");
+	emit editHistoryChanged();
+}
+
+bool SessionController::finish_edit(const MarkerEditor::Result &result, bool replay)
+{
+	if (result.status == MarkerEditor::Status::HistoryConflict)
+		warn("The edit could not be restored. The current document was retained.");
+	if (result.changes.empty())
+		return false;
+
+	using Operation = MarkerEditor::Operation;
 	const auto &markers = session_.get_markers();
-	for (size_t row = 0; row < markers.size(); ++row)
-		command.push_back({row, markers[row], std::nullopt});
-	if (command.empty())
-		return;
-	session_.clear_markers();
-	record_edit(std::move(command));
-	++document_revision_;
-	if (timeline_.active())
-		store_.record_clear();
+	if (timeline_.active()) {
+		for (const auto &change : result.changes) {
+			switch (change.operation) {
+			case Operation::Insert:
+				store_.record_add(markers[change.row], change.row);
+				break;
+			case Operation::Update:
+				store_.record_update(markers[change.row]);
+				break;
+			case Operation::Remove:
+				store_.record_delete(change.id);
+				break;
+			case Operation::Clear:
+				store_.record_clear();
+				break;
+			}
+		}
+	}
+	const auto revision = ++document_revision_;
 	persist_edits();
-	emit markersReset({}, session_.frame_rate());
+	// Saving can emit synchronous notifications. Never address a row from
+	// this edit if a notification triggered a different document revision.
+	const auto &change = result.changes.front();
+	if (document_revision_ != revision || replay || change.operation == Operation::Clear)
+		emit markersReset(markers, session_.frame_rate());
+	else if (change.operation == Operation::Update)
+		emit markerUpdated(markers[change.row], static_cast<int>(change.row));
+	else if (change.operation == Operation::Remove)
+		emit markerRemoved(change.id, static_cast<int>(change.row));
+	publish_history(result.status);
+	return true;
 }
 
 bool SessionController::load_from_json(const std::string &path)
@@ -360,7 +350,7 @@ bool SessionController::open_document(std::string path, DocumentSource source)
 	if (retained_id)
 		unsaved_.release(retained_id);
 	session_ = std::move(document);
-	history_.clear();
+	editor_.reset_history();
 	++document_revision_;
 	history_path_ = std::move(path);
 	recovered_ = recovery;
@@ -549,7 +539,7 @@ void SessionController::start_document(const RecordingSnapshot &capture, std::ve
 	capture_state_ = Capture::Enabled;
 	history_path_.clear();
 	recovered_ = false;
-	history_.clear();
+	editor_.reset_history();
 	emit editHistoryChanged();
 	session_.replace({capture.path, QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString(),
 			  QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString(), capture.fps,
@@ -580,63 +570,6 @@ QString SessionController::document_title() const
 				  : (has_unsaved_current() ? memo::text(" (Unsaved)") : QString()));
 }
 
-void SessionController::record_edit(MarkerEditHistory::Command command)
-{
-	if (!history_.record(std::move(command)))
-		warn("This edit exceeds the Undo history limit. Earlier Undo history was cleared.");
-	emit editHistoryChanged();
-}
-
-bool SessionController::undo()
-{
-	return apply_history(false);
-}
-bool SessionController::redo()
-{
-	return apply_history(true);
-}
-
-bool SessionController::apply_history(bool forward)
-{
-	const auto *command = forward ? history_.redo_command() : history_.undo_command();
-	if (!command)
-		return false;
-	auto next = session_; // Transactional: an invalid command cannot partially change the document.
-	for (const auto &change : *command) {
-		const auto &from = forward ? change.before : change.after;
-		const auto &to = forward ? change.after : change.before;
-		const bool applied =
-			from && to ? next.update_marker(to->id, to->label, to->color, to->comment, to->type_index)
-				   : (to ? next.insert_marker(change.row, *to) : next.delete_marker(from->id));
-		if (!applied) {
-			warn("The edit could not be restored. The current document was retained.");
-			return false;
-		}
-	}
-	session_ = std::move(next);
-	if (timeline_.active()) {
-		for (const auto &change : *command) {
-			const auto &from = forward ? change.before : change.after;
-			const auto &to = forward ? change.after : change.before;
-			if (from && to)
-				store_.record_update(*to);
-			else if (to)
-				store_.record_add(*to, change.row);
-			else
-				store_.record_delete(from->id);
-		}
-	}
-	if (forward)
-		history_.did_redo();
-	else
-		history_.did_undo();
-	++document_revision_;
-	persist_edits();
-	emit markersReset(session_.get_markers(), session_.frame_rate());
-	emit editHistoryChanged();
-	return true;
-}
-
 bool SessionController::discard_unsaved_document(uint64_t id)
 {
 	if (id == 0) {
@@ -644,7 +577,7 @@ bool SessionController::discard_unsaved_document(uint64_t id)
 			return false;
 		document_unsaved_ = false;
 		session_.clear_markers();
-		history_.clear();
+		editor_.reset_history();
 		++document_revision_;
 		resume_capture();
 		emit markersReset(session_.get_markers(), session_.frame_rate());

@@ -7,15 +7,13 @@
 #include "session-store.hpp"
 #include "timecode-helper.hpp"
 
-#include <memory>
 #include <string>
 #include <vector>
-#include <optional>
 #include <QObject>
 #include <QTimer>
 #include "recording-gateway.hpp"
 #include "notification.hpp"
-#include "marker-edit-history.hpp"
+#include "marker-editor.hpp"
 #include "unsaved-documents.hpp"
 
 class PluginConfig;
@@ -62,8 +60,8 @@ public:
 	void clear_markers();
 	bool undo();
 	bool redo();
-	bool can_undo() const { return history_.undo_command() != nullptr; }
-	bool can_redo() const { return history_.redo_command() != nullptr; }
+	bool can_undo() const { return editor_.can_undo(); }
+	bool can_redo() const { return editor_.can_redo(); }
 
 	// Persistence / File ops
 	bool load_from_json(const std::string &path);
@@ -121,6 +119,7 @@ private:
 	uint64_t current_frame(uint64_t presentation_ns) const;
 
 	RecordingSession session_;
+	MarkerEditor editor_{session_};
 	uint64_t document_revision_ = 0;
 	RecordingTimeline timeline_;
 	RecordingGateway &bridge_;
@@ -131,10 +130,8 @@ private:
 	std::string history_path_;
 	bool recovered_ = false;
 	QString document_error_;
-	bool apply_marker_update(const MemoMarker &candidate);
-	void record_edit(MarkerEditHistory::Command command);
-	bool apply_history(bool forward);
-	MarkerEditHistory history_;
+	bool finish_edit(const MarkerEditor::Result &result, bool replay = false);
+	void publish_history(MarkerEditor::Status status);
 	enum class DocumentSource { Json, Journal };
 	bool open_document(std::string path, DocumentSource source);
 	void start_document(const RecordingSnapshot &capture, std::vector<MemoMarker> markers = {});

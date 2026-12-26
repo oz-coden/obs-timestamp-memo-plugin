@@ -498,6 +498,31 @@ static void edit_history_and_recovery(const QString &dir)
 	gateway.set_frame(60);
 	CHECK(controller.trigger_quick_marker(1, "second"));
 	const auto second = controller.session().get_markers().back();
+	// A multi-row history command is one edit, even though its journal
+	// replay may require several ordered insertions or removals.
+	int history_changes = 0;
+	const auto connection =
+		QObject::connect(&controller, &SessionController::editHistoryChanged, [&] { ++history_changes; });
+	const auto revision = controller.document_revision();
+	const auto original = SessionCodec::encode(controller.session());
+	auto check_journal = [&] {
+		SessionStore check;
+		RecordingSession snapshot;
+		CHECK(check.recover(store.cache_path(), snapshot));
+		CHECK(SessionCodec::encode(snapshot) == SessionCodec::encode(controller.session()));
+	};
+	controller.clear_markers();
+	CHECK(controller.undo());
+	CHECK(SessionCodec::encode(controller.session()) == original);
+	check_journal();
+	CHECK(controller.redo() && controller.session().get_markers().empty());
+	check_journal();
+	controller.clear_markers();
+	CHECK(!controller.delete_marker(999));
+	CHECK(controller.undo());
+	check_journal();
+	CHECK(controller.document_revision() == revision + 4 && history_changes == 4);
+	QObject::disconnect(connection);
 	CHECK(controller.delete_marker(first.id));
 	CHECK(controller.undo());
 	CHECK(controller.session().get_markers().front().id == first.id);
@@ -931,6 +956,38 @@ static void delayed_split_markers(const QString &dir)
 	}
 }
 
+static void nested_editor_notifications(const QString &dir)
+{
+	PluginConfig config((dir + "/nested-edits.ini").toStdString());
+	SessionStore store;
+	ExporterRegistry exporters;
+	FakeGateway gateway;
+	SessionController controller(gateway, config, store, exporters);
+	controller.initialize();
+	gateway.value.path = (dir + "/nested-edits.mkv").toStdString();
+	gateway.start();
+	// A synchronous observer can undo an insertion before its row notification.
+	int added = 0, updated = 0, resets = 0;
+	QObject::connect(&controller, &SessionController::markerAdded, [&] { ++added; });
+	QObject::connect(&controller, &SessionController::markerUpdated, [&] { ++updated; });
+	QObject::connect(&controller, &SessionController::markersReset, [&] { ++resets; });
+	QObject::connect(
+		&controller, &SessionController::editHistoryChanged, &controller, [&] { controller.undo(); },
+		Qt::SingleShotConnection);
+	CHECK(controller.trigger_quick_marker(0));
+	CHECK(added == 0 && controller.session().get_markers().empty());
+	CHECK(controller.redo());
+	const auto id = controller.session().get_markers().front().id;
+	resets = 0;
+	QObject::connect(
+		&controller, &SessionController::unsavedDocumentsChanged, &controller,
+		[&] { controller.delete_marker(id); }, Qt::SingleShotConnection);
+	CHECK(controller.update_marker_type(id, 1));
+	CHECK(updated == 0 && resets == 1 && controller.session().get_markers().empty());
+	gateway.stop();
+	CHECK(!QFile::exists(dir + "/nested-edits.json"));
+}
+
 static void single_delete_persistence(const QString &dir)
 {
 	PluginConfig config((dir + "/delete-once.ini").toStdString());
@@ -1015,6 +1072,7 @@ int main(int argc, char **argv)
 	QCoreApplication app(argc, argv);
 	QTemporaryDir dir(QDir::currentPath() + "/application-data-XXXXXX");
 	try {
+		nested_editor_notifications(dir.path());
 		single_delete_persistence(dir.path());
 		journal_ownership(dir.path());
 		late_path_at_shutdown(dir.path());

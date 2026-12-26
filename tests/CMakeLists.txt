@@ -10,6 +10,7 @@ add_executable(
   ../src/core/timecode-helper.cpp
   ../src/core/memo-marker.cpp
   ../src/core/recording-session.cpp
+  ../src/core/marker-editor.cpp
   ../src/exporters/text-formats.cpp
 )
 target_include_directories(domain_tests PRIVATE ../src/core ../src/exporters)
