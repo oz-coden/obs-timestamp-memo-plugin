@@ -16,8 +16,10 @@
 #include <QVBoxLayout>
 #include <QPointer>
 
-ExportDialog::ExportDialog(const RecordingSession &session, const ExporterRegistry &exporters, QWidget *parent)
-	: QDialog(parent)
+ExportDialog::ExportDialog(const RecordingSession &session, const ExporterRegistry &exporters,
+			   std::function<bool(const std::string &)> reserved, QWidget *parent)
+	: QDialog(parent),
+	  reserved_(std::move(reserved))
 {
 	set_snapshot(session);
 	setMinimumWidth(380);
@@ -142,6 +144,11 @@ void ExportDialog::onExportClicked()
 		return;
 	}
 
+	if (reserved_(save_path.toStdString())) {
+		QMessageBox::warning(this, memo::text("Export Failed"),
+				     memo::text("This recovery file is in use. Choose another destination."));
+		return;
+	}
 	if (exporter->export_to_file(*snapshot, save_path.toStdString())) {
 		if (session_ == snapshot)
 			accept();

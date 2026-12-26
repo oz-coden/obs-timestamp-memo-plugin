@@ -60,7 +60,7 @@ private:
 	mutable std::mutex clock_mutex_;
 	PresentationClock clock_;
 	std::optional<uint64_t> keyframe_ns_;
-	mutable VideoFrameRate clock_fps_;
+	bool delivering_hotkey_ = false;
 	std::string hotkeys_path_;
 	bool hotkeys_writable_ = true;
 	void load_global_hotkeys();

@@ -70,13 +70,14 @@ public:
 	const QString &document_error() const { return document_error_; }
 	bool recover_from_cache(const std::string &cache_path);
 	const std::vector<UnsavedDocument> &unsaved_documents() const { return unsaved_.entries(); }
-	bool has_unsaved_current() const { return document_unsaved_ && (!is_recording() || capture_blocked()); }
+	bool has_unsaved_current() const { return document_unsaved_ && !owns_live_segment(); }
 	bool can_stamp() const { return is_recording() && !capture_blocked(); }
 	bool read_unsaved_document(uint64_t id, RecordingSession &document) const
 	{
 		return unsaved_.read(id, document);
 	}
 	bool save_unsaved_document(uint64_t id, const std::string &path);
+	bool owns_recovery_path(const std::string &path) const;
 	bool save_current_document(const std::string &path);
 	bool discard_unsaved_document(uint64_t id);
 
@@ -112,11 +113,12 @@ private:
 		bool ok = false;
 	};
 	SegmentResult finish_segment();
-	void onRecordingFileSplit(const QString &path, uint64_t frame_offset);
+	void onRecordingFileSplit(const QString &path, uint64_t boundary_ns);
 	void persist_edits();
 	void check_journal();
 	void resolve_path(const std::string &path);
 	RecordingSnapshot poll_recording_state();
+	uint64_t current_frame(uint64_t presentation_ns) const;
 
 	RecordingSession session_;
 	uint64_t document_revision_ = 0;
@@ -134,7 +136,7 @@ private:
 	bool apply_history(bool forward);
 	MarkerEditHistory history_;
 	enum class DocumentSource { Json, Journal };
-	bool open_document(const std::string &path, DocumentSource source);
+	bool open_document(std::string path, DocumentSource source);
 	void start_document(const RecordingSnapshot &capture, std::vector<MemoMarker> markers = {});
 	bool initialized_ = false;
 	bool journal_warning_shown_ = false;
@@ -144,6 +146,7 @@ private:
 	// the current segment, including any markers moved across its boundary.
 	enum class Capture { Enabled, WaitingForDocument, Suspended };
 	Capture capture_state_ = Capture::Enabled;
+	bool owns_live_segment() const { return is_recording() && capture_state_ != Capture::WaitingForDocument; }
 	bool capture_blocked() const { return capture_state_ != Capture::Enabled; }
 	RecordingSnapshot pending_capture_;
 	bool preserve_current_document(bool split_partition = false);

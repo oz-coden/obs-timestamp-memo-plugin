@@ -62,13 +62,13 @@ int main()
 		CHECK(!timeline.pause() && !timeline.split(10));
 		CHECK(timeline.start() && !timeline.start());
 		CHECK(timeline.pause() && !timeline.pause());
-		CHECK(timeline.relative_frames(600) == 600);
+		CHECK(timeline.relative_ns(600) == 600);
 		CHECK(timeline.split(600) && timeline.paused());
-		CHECK(timeline.relative_frames(660) == 60 && timeline.relative_frames(599) == 0);
+		CHECK(timeline.relative_ns(660) == 60 && timeline.relative_ns(599) == 0);
 		CHECK(!timeline.split(599));
 		CHECK(timeline.resume() && !timeline.resume());
 		CHECK(timeline.stop() && !timeline.stop());
-		CHECK(timeline.start() && timeline.relative_frames(600) == 600);
+		CHECK(timeline.start() && timeline.relative_ns(600) == 600);
 		RecordingSession session;
 		session.replace({"video.mkv", "id", "2026-10-02", {60000, 1001}, 1280, 720});
 		auto marker = session.add_marker_at_frame(60, 1, "Chapter", "#abcdef", "memo", false, "created");

@@ -39,7 +39,7 @@ public:
 	{
 		value.recording = true;
 		value.paused = false;
-		value.total_frames = 0;
+		value.presentation_ns = 0;
 		emit recordingStarted();
 	}
 	void pause()
@@ -52,11 +52,15 @@ public:
 		value.paused = false;
 		emit recordingUnpaused();
 	}
+	void set_frame(uint64_t frame)
+	{
+		value.presentation_ns = frame * 1000000000ULL * value.fps.den / value.fps.num;
+	}
 	void split(const std::string &path, uint64_t frames)
 	{
 		value.path = path;
-		value.total_frames = frames;
-		emit recordingFileChanged(QString::fromStdString(path), frames);
+		set_frame(frames);
+		emit recordingFileChanged(QString::fromStdString(path), value.presentation_ns);
 	}
 	void stop()
 	{
@@ -299,6 +303,9 @@ static void recovery_collision_protection(const QString &dir)
 			blocked.close();
 			CHECK(!controller.save_current_document((blocked.fileName() + "/save.json").toStdString()));
 			CHECK(QFile::exists(QString::fromStdString(cache)));
+			CHECK(!controller.recover_from_cache(cache));
+			CHECK(!controller.document_error().isEmpty());
+			CHECK(controller.session().get_markers().front().comment == "edited");
 			CHECK(controller.save_current_document((folder + "/rescued.json").toStdString()));
 			CHECK(!QFile::exists(QString::fromStdString(cache)));
 		}
@@ -488,7 +495,7 @@ static void edit_history_and_recovery(const QString &dir)
 	gateway.start();
 	CHECK(controller.trigger_quick_marker(0, "first"));
 	const auto first = controller.session().get_markers().front();
-	gateway.value.total_frames = 60;
+	gateway.set_frame(60);
 	CHECK(controller.trigger_quick_marker(1, "second"));
 	const auto second = controller.session().get_markers().back();
 	CHECK(controller.delete_marker(first.id));
@@ -663,7 +670,7 @@ static void empty_recordings(const QString &dir)
 		}
 		gateway.value.path = output.filePath("previous.mkv").toStdString();
 		gateway.start();
-		gateway.value.total_frames = 31;
+		gateway.set_frame(31);
 		CHECK(controller.trigger_quick_marker(1, "belongs to next segment"));
 		const auto old_cache = QString::fromStdString(store.cache_path());
 		gateway.split(output.filePath("next.mkv").toStdString(), 30);
@@ -781,9 +788,9 @@ static void delayed_split_at_memory_limit(const QString &dir)
 		gateway.split((blocked_path + QString("/%1.mkv").arg(i + 1)).toStdString(), 60ULL * (i + 1));
 	}
 	CHECK(controller.unsaved_documents().size() == 8 && controller.can_stamp());
-	gateway.value.total_frames = 539;
+	gateway.set_frame(539);
 	CHECK(controller.trigger_quick_marker(0, "before delayed boundary"));
-	gateway.value.total_frames = 541;
+	gateway.set_frame(541);
 	CHECK(controller.trigger_quick_marker(1, "after delayed boundary"));
 	gateway.split((blocked_path + "/9.mkv").toStdString(), 540);
 	CHECK(!controller.can_stamp() && controller.unsaved_documents().size() == 9);
@@ -793,20 +800,27 @@ static void delayed_split_at_memory_limit(const QString &dir)
 	RecordingSession previous;
 	CHECK(controller.read_unsaved_document(controller.unsaved_documents().back().id, previous));
 	CHECK(previous.get_markers().size() == 1 && previous.get_markers()[0].frame_index == 59);
+	const auto live_id = controller.session().session_id();
+	CHECK(!controller.has_unsaved_current());
+	CHECK(!controller.save_current_document((dir + "/split-limit-live.json").toStdString()));
+	CHECK(!controller.discard_unsaved_document(0));
 	CHECK(controller.save_unsaved_document(controller.unsaved_documents().front().id,
 					       (dir + "/split-limit-rescue-1.json").toStdString()));
-	CHECK(!controller.can_stamp());
-	CHECK(controller.save_unsaved_document(controller.unsaved_documents().front().id,
-					       (dir + "/split-limit-rescue-2.json").toStdString()));
 	CHECK(controller.can_stamp() && controller.unsaved_documents().size() == 8);
-	RecordingSession following;
-	CHECK(controller.read_unsaved_document(controller.unsaved_documents().back().id, following));
-	CHECK(following.video_path() == (blocked_path + "/9.mkv").toStdString());
-	CHECK(following.get_markers().size() == 1 && following.get_markers()[0].frame_index == 1);
-	CHECK(following.get_markers()[0].comment == "after delayed boundary");
+	CHECK(controller.session().session_id() == live_id);
+	gateway.set_frame(550);
 	CHECK(controller.trigger_quick_marker(0, "resumed"));
 	gateway.stop();
-	CHECK(controller.save_current_document((dir + "/split-limit-current.json").toStdString()));
+	const auto output = (dir + "/split-limit-current.json").toStdString();
+	CHECK(controller.save_current_document(output));
+	RecordingSession following;
+	SessionStore reader;
+	CHECK(reader.load(output, following));
+	CHECK(following.session_id() == live_id);
+	CHECK(following.video_path() == (blocked_path + "/9.mkv").toStdString());
+	CHECK(following.get_markers().size() == 2 && following.get_markers()[0].frame_index == 1);
+	CHECK(following.get_markers()[0].comment == "after delayed boundary");
+	CHECK(following.get_markers()[1].frame_index == 10 && following.get_markers()[1].comment == "resumed");
 }
 
 static void auto_json_off_retains_unsaved(const QString &dir)
@@ -852,6 +866,11 @@ static void auto_json_off_retains_unsaved(const QString &dir)
 		CHECK(document.get_markers().size() == 1);
 	}
 	const auto id = restarted.unsaved_documents().front().id;
+	const auto backup = restarted.unsaved_documents().front().recovery_path;
+	CHECK(!restarted.load_from_json(backup));
+	CHECK(!restarted.save_unsaved_document(id, backup));
+	RecordingSession document;
+	CHECK(restarted.read_unsaved_document(id, document));
 	CHECK(restarted.save_unsaved_document(id, (dir + "/off-rescued.json").toStdString()));
 	CHECK(restarted.unsaved_documents().size() == 2 && store.recovery_copies().size() == 2);
 }
@@ -872,13 +891,13 @@ static void delayed_split_markers(const QString &dir)
 		SessionController controller(gateway, config, store, exporters);
 		controller.initialize();
 		gateway.start();
-		gateway.value.total_frames = 599;
+		gateway.set_frame(599);
 		CHECK(controller.trigger_quick_marker(0, "before"));
-		gateway.value.total_frames = 600;
+		gateway.set_frame(600);
 		CHECK(controller.trigger_quick_marker(1, "boundary"));
 		const auto boundary = controller.session().get_markers().back();
 		gateway.pause();
-		gateway.value.total_frames = 601;
+		gateway.set_frame(601);
 		CHECK(controller.trigger_quick_marker(2, "after"));
 		const auto after = controller.session().get_markers().back();
 		const auto first_journal = store.cache_path();
@@ -898,7 +917,7 @@ static void delayed_split_markers(const QString &dir)
 		CHECK(reader.recover(store.cache_path(), recovered));
 		CHECK(SessionCodec::encode(recovered) == SessionCodec::encode(controller.session()));
 		gateway.resume();
-		gateway.value.total_frames = 660;
+		gateway.set_frame(660);
 		CHECK(controller.trigger_quick_marker(3, "new"));
 		CHECK(controller.session().get_markers().back().id > after.id);
 		CHECK(controller.undo() && controller.session().get_markers().size() == 2);
@@ -912,11 +931,93 @@ static void delayed_split_markers(const QString &dir)
 	}
 }
 
+static void single_delete_persistence(const QString &dir)
+{
+	PluginConfig config((dir + "/delete-once.ini").toStdString());
+	SessionStore store;
+	ExporterRegistry exporters;
+	FakeGateway gateway;
+	SessionController controller(gateway, config, store, exporters);
+	controller.initialize();
+	gateway.value.path = (dir + "/delete-once.mkv").toStdString();
+	gateway.start();
+	CHECK(controller.trigger_quick_marker(0));
+	gateway.stop();
+	int saves = 0;
+	QObject::connect(&controller, &SessionController::unsavedDocumentsChanged, [&] { ++saves; });
+	CHECK(controller.delete_marker(controller.session().get_markers().front().id));
+	CHECK(saves == 1);
+	RecordingSession loaded;
+	SessionStore reader;
+	CHECK(reader.load((dir + "/delete-once.json").toStdString(), loaded));
+	CHECK(loaded.get_markers().empty());
+}
+
+static void journal_ownership(const QString &dir)
+{
+	PluginConfig config((dir + "/owner.ini").toStdString());
+	auto settings = config.values();
+	settings.auto_export.json = false;
+	CHECK(config.save(settings));
+	SessionStore store((dir + "/owner-cache").toStdString());
+	ExporterRegistry exporters;
+	FakeGateway gateway;
+	SessionController controller(gateway, config, store, exporters);
+	controller.initialize();
+	gateway.value.path = (dir + "/owner.mkv").toStdString();
+	gateway.start();
+	CHECK(controller.trigger_quick_marker(0, "first"));
+	gateway.stop();
+	const auto first = store.cache_path();
+	CHECK(controller.recover_from_cache(first));
+	CHECK(controller.unsaved_documents().empty());
+	gateway.value.path = (dir + "/other-owner.mkv").toStdString();
+	gateway.start();
+	CHECK(controller.trigger_quick_marker(1, "second"));
+	CHECK(!controller.save_unsaved_document(controller.unsaved_documents().front().id, store.cache_path()));
+	gateway.stop();
+	const auto second = store.cache_path();
+	CHECK(controller.unsaved_documents().size() == 1);
+	const QFileInfo info(QString::fromStdString(first));
+	const auto alias = (info.path() + "/./" + info.fileName()).toStdString();
+	CHECK(controller.owns_recovery_path(alias));
+	CHECK(!controller.save_current_document(alias));
+	CHECK(!controller.save_unsaved_document(controller.unsaved_documents().front().id, second));
+	CHECK(controller.recover_from_cache(alias));
+	CHECK(controller.has_unsaved_current() && controller.unsaved_documents().size() == 1);
+	CHECK(controller.unsaved_documents().front().journal_path == second);
+	CHECK(controller.session().get_markers().front().comment == "first");
+	CHECK(controller.save_current_document((dir + "/saved-first.json").toStdString()));
+	CHECK(!QFile::exists(QString::fromStdString(first)));
+	RecordingSession other;
+	CHECK(controller.read_unsaved_document(controller.unsaved_documents().front().id, other));
+	CHECK(other.get_markers().front().comment == "second");
+}
+
+static void late_path_at_shutdown(const QString &dir)
+{
+	PluginConfig config((dir + "/late-exit.ini").toStdString());
+	SessionStore store((dir + "/late-exit-cache").toStdString());
+	ExporterRegistry exporters;
+	FakeGateway gateway;
+	SessionController controller(gateway, config, store, exporters);
+	controller.initialize();
+	gateway.start();
+	CHECK(controller.trigger_quick_marker(0));
+	gateway.value.path = (dir + "/late-exit.mkv").toStdString();
+	controller.shutdown();
+	CHECK(QFile::exists(dir + "/late-exit.json"));
+	CHECK(controller.unsaved_documents().empty());
+}
+
 int main(int argc, char **argv)
 {
 	QCoreApplication app(argc, argv);
 	QTemporaryDir dir(QDir::currentPath() + "/application-data-XXXXXX");
 	try {
+		single_delete_persistence(dir.path());
+		journal_ownership(dir.path());
+		late_path_at_shutdown(dir.path());
 		CHECK(dir.isValid());
 		auto_json_off_retains_unsaved(dir.path());
 		delayed_split_markers(dir.path());
@@ -962,7 +1063,7 @@ int main(int argc, char **argv)
 		CHECK(!controller.trigger_quick_marker(0));
 		gateway.start();
 		CHECK(controller.is_recording());
-		gateway.value.total_frames = 60;
+		gateway.set_frame(60);
 		gateway.snapshots = 0;
 		gateway.quick(1);
 		CHECK(gateway.snapshots == 1);
@@ -988,7 +1089,7 @@ int main(int argc, char **argv)
 		auto original = controller.session().session_id();
 		gateway.split((dir.path() + "/two.mkv").toStdString(), 61);
 		CHECK(controller.session().session_id() != original && controller.current_record_ms() == 0);
-		gateway.value.total_frames = 121;
+		gateway.set_frame(121);
 		gateway.quick(2);
 		CHECK(controller.session().get_markers().front().timestamp_ms == 1001);
 		gateway.split((dir.path() + "/out-of-order.mkv").toStdString(), 59);

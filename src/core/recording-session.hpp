@@ -21,6 +21,7 @@ public:
 	bool insert_marker(size_t row, const MemoMarker &marker);
 	std::vector<MemoMarker> take_markers_from_frame(uint64_t first_frame);
 	void clear_markers() { markers_.clear(); }
+	void set_initial_video_format(VideoFrameRate fps, uint32_t width, uint32_t height);
 	void set_video_path(const std::string &path) { metadata_.video_path = path; }
 	const std::string &video_path() const { return metadata_.video_path; }
 	const std::string &session_id() const { return metadata_.session_id; }

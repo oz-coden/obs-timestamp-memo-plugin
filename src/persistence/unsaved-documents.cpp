@@ -3,6 +3,21 @@
 #include <QFileInfo>
 #include <algorithm>
 
+const UnsavedDocument *UnsavedDocuments::find_by_path(const std::string &path) const
+{
+	for (const auto &entry : entries_)
+		if (SessionStore::same_file(entry.recovery_path, path) ||
+		    SessionStore::same_file(entry.journal_path, path))
+			return &entry;
+	return nullptr;
+}
+
+void UnsavedDocuments::release(uint64_t id)
+{
+	// The controller adopted this journal. Only the new owner may remove it.
+	std::erase_if(entries_, [id](const auto &entry) { return entry.id == id; });
+}
+
 void UnsavedDocuments::discover()
 {
 	for (const auto &path : store_.recovery_copies()) {
@@ -71,8 +86,7 @@ void UnsavedDocuments::acknowledge_saved(uint64_t id, const std::string &path)
 	if (it == entries_.end())
 		return;
 	for (const auto &cache : {it->recovery_path, it->journal_path})
-		if (!cache.empty() && QFileInfo(QString::fromStdString(cache)).canonicalFilePath() !=
-					      QFileInfo(QString::fromStdString(path)).canonicalFilePath())
+		if (!cache.empty() && !SessionStore::same_file(cache, path))
 			QFile::remove(QString::fromStdString(cache));
 	entries_.erase(it);
 }

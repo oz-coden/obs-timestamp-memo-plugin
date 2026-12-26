@@ -8,6 +8,14 @@
 #include <QSaveFile>
 #include "session-journal.hpp"
 #include <QUuid>
+bool SessionStore::same_file(const std::string &a, const std::string &b)
+{
+	if (a.empty() || b.empty())
+		return false;
+	const QFileInfo left(QString::fromStdString(a)), right(QString::fromStdString(b));
+	return left.absoluteFilePath() == right.absoluteFilePath() || left == right;
+}
+
 std::string SessionStore::create_recovery_copy(const RecordingSession &session) const
 {
 	if (cache_directory_.empty())
@@ -24,8 +32,7 @@ void SessionStore::acknowledge_saved(const std::string &path)
 	if (journaling())
 		return;
 	source_path_ = path;
-	if (QFileInfo(QString::fromStdString(path)).absoluteFilePath() ==
-	    QFileInfo(QString::fromStdString(cache_path_)).absoluteFilePath())
+	if (same_file(path, cache_path_))
 		cache_path_.clear();
 	else
 		remove_cache();
