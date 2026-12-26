@@ -17,6 +17,11 @@
 #include <iostream>
 #include <stdexcept>
 #define CHECK(condition) do { if (!(condition)) throw std::runtime_error(#condition); } while (false)
+QString memo::text(const char *source)
+{
+	return QString::fromUtf8(source);
+}
+
 class FakeGateway final : public RecordingGateway {
 public:
 	RecordingSnapshot value;
@@ -135,7 +140,7 @@ static void unsaved_protection(SessionController &controller, FakeGateway &gatew
 }
 static void bounded_unsaved_protection(const QString &dir)
 {
-	PluginConfig config(QSettings::IniFormat);
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	SessionStore store;
 	ExporterRegistry exporters;
 	FakeGateway gateway;
@@ -164,7 +169,7 @@ static void bounded_unsaved_protection(const QString &dir)
 }
 static void journal_failure_json_success(const QString &dir)
 {
-	PluginConfig config(QSettings::IniFormat);
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	SessionStore store;
 	ExporterRegistry exporters;
 	FakeGateway gateway;
@@ -195,7 +200,7 @@ static void durable_unsaved_recovery(const QString &dir)
 	CHECK(blocked.open(QIODevice::WriteOnly));
 	blocked.close();
 	{
-		PluginConfig config(QSettings::IniFormat);
+		PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 		SessionStore store(cache_dir);
 		ExporterRegistry exporters;
 		FakeGateway gateway;
@@ -209,7 +214,7 @@ static void durable_unsaved_recovery(const QString &dir)
 		CHECK(!controller.unsaved_documents().front().memory);
 		gateway.stop();
 	}
-	PluginConfig config(QSettings::IniFormat);
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	SessionStore store(cache_dir);
 	ExporterRegistry exporters;
 	FakeGateway gateway;
@@ -264,7 +269,7 @@ static void recovery_collision_protection(const QString &dir)
 		QFile before(target);
 		const auto bytes = before.open(QIODevice::ReadOnly) ? before.readAll() : QByteArray();
 		before.close();
-		PluginConfig config(QSettings::IniFormat);
+		PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 		SessionStore store;
 		ExporterRegistry exporters;
 		FakeGateway gateway;
@@ -463,7 +468,7 @@ static void codec_validation(const QString &dir)
 }
 static void edit_history_and_recovery(const QString &dir)
 {
-	PluginConfig config(QSettings::IniFormat);
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	auto settings = config.values();
 	settings.auto_export.json = false;
 	CHECK(config.save(settings));
@@ -534,7 +539,7 @@ static void edit_history_and_recovery(const QString &dir)
 
 static void discard_documents(const QString &dir)
 {
-	PluginConfig config(QSettings::IniFormat);
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	CHECK(config.save(PluginSettings{}));
 	SessionStore store((dir + "/discard-cache").toStdString());
 	ExporterRegistry exporters;
@@ -564,7 +569,7 @@ static void discard_documents(const QString &dir)
 
 static void discard_failure_retains_snapshot(const QString &dir)
 {
-	PluginConfig config(QSettings::IniFormat);
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	auto settings = PluginSettings{};
 	settings.auto_export.json = false;
 	CHECK(config.save(settings));
@@ -674,7 +679,7 @@ static void empty_recordings(const QString &dir)
 
 static void safe_exports(const QString &dir)
 {
-	PluginConfig config(QSettings::IniFormat);
+	PluginConfig config((dir + "/" + __func__ + ".ini").toStdString());
 	auto settings = PluginSettings{};
 	settings.auto_export = {true, true, true, true, true, true, true, true};
 	CHECK(config.save(settings));
@@ -720,36 +725,33 @@ static void safe_exports(const QString &dir)
 	CHECK(config.save(PluginSettings{}));
 }
 
-static void config_migration(const QString &dir)
+static void config_isolation(const QString &dir)
 {
-	PluginConfig legacy(QSettings::IniFormat);
-	auto settings = PluginSettings{};
-	settings.marker_types[0].label = "migrated 日本語";
-	settings.auto_export.json = false;
-	settings.show_status_bar_notification = false;
-	CHECK(legacy.save(settings));
 	const auto path = dir + "/portable-plugin/settings.ini";
-	PluginConfig migrated(path.toStdString(), QSettings::IniFormat);
-	CHECK(migrated.load() && QFile::exists(path));
-	CHECK(migrated.values().marker_types[0].label == "migrated 日本語");
-	CHECK(!migrated.values().auto_export.json && !migrated.values().show_status_bar_notification);
-	CHECK(legacy.save(PluginSettings{}));
-	PluginConfig restarted(path.toStdString(), QSettings::IniFormat);
-	CHECK(restarted.load() && restarted.values().marker_types[0].label == "migrated 日本語");
-	auto changed = restarted.values();
-	changed.marker_types[0].label = "plugin-global";
-	CHECK(restarted.save(changed));
-	CHECK(legacy.load() && legacy.values().marker_types[0].label == "Marker 1");
-	PluginConfig other((dir + "/other-portable/settings.ini").toStdString(), QSettings::IniFormat);
-	CHECK(other.load() && other.values().marker_types[0].label == "Marker 1");
-	QFile blocked(dir + "/blocked-migration-parent");
-	CHECK(blocked.open(QIODevice::WriteOnly));
-	blocked.close();
-	PluginConfig failed((blocked.fileName() + "/settings.ini").toStdString(), QSettings::IniFormat);
-	CHECK(!failed.load() && failed.values().marker_types[0].label == "Marker 1");
+	PluginSettings local;
+	local.marker_types[0].label = "マーカー1";
+	PluginConfig config(path.toStdString(), local);
+	CHECK(config.load() && !QFile::exists(path));
+	auto settings = config.values();
+	settings.marker_types[1].label = "日本語";
+	settings.auto_export.json = false;
+	CHECK(config.save(settings));
+	PluginConfig restarted(path.toStdString());
+	CHECK(restarted.load());
+	CHECK(restarted.values().marker_types[0].label == "Marker 1");
+	CHECK(restarted.values().marker_types[1].label == "日本語");
+	CHECK(!restarted.values().auto_export.json);
+	PluginConfig other((dir + "/other-portable/settings.ini").toStdString());
+	CHECK(other.load() && other.values().marker_types[1].label == "Chapter");
 	PluginConfig unavailable(std::string{});
-	CHECK(!unavailable.load() && !unavailable.save(changed));
-	CHECK(legacy.save(PluginSettings{}));
+	CHECK(!unavailable.load() && !unavailable.save(settings));
+	QSettings raw(path, QSettings::IniFormat);
+	raw.remove("SchemaVersion");
+	raw.sync();
+	CHECK(!restarted.load());
+	raw.setValue("SchemaVersion", 999);
+	raw.sync();
+	CHECK(!restarted.load() && restarted.values().marker_types[1].label == "日本語");
 }
 
 static void delayed_split_at_memory_limit(const QString &dir)
@@ -907,9 +909,6 @@ int main(int argc, char **argv)
 {
 	QCoreApplication app(argc, argv);
 	QTemporaryDir dir(QDir::currentPath() + "/application-data-XXXXXX");
-	QSettings::setDefaultFormat(QSettings::IniFormat);
-	QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path() + "/settings");
-	QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, dir.path() + "/settings");
 	try {
 		CHECK(dir.isValid());
 		auto_json_off_retains_unsaved(dir.path());
@@ -920,20 +919,21 @@ int main(int argc, char **argv)
 		discard_failure_retains_snapshot(dir.path());
 		empty_recordings(dir.path());
 		safe_exports(dir.path());
-		config_migration(dir.path());
-		PluginConfig config(QSettings::IniFormat);
+		config_isolation(dir.path());
+		const auto path = dir.path() + "/main.ini";
+		PluginConfig config(path.toStdString());
 		CHECK(config.load());
 		auto settings = config.values();
 		settings.marker_types[1].label = "Custom";
 		settings.marker_types[1].color = "#abcdef";
 		settings.auto_export.json = false;
 		CHECK(config.save(settings));
-		PluginConfig reloaded(QSettings::IniFormat);
+		PluginConfig reloaded(path.toStdString());
 		CHECK(reloaded.load());
 		CHECK(reloaded.values().marker_types[1].label == "Custom");
 		CHECK(!reloaded.values().auto_export.json);
 		{
-			QSettings raw(QSettings::IniFormat, QSettings::UserScope, "oz-coden", "obs-timestamp-memo");
+			QSettings raw(path, QSettings::IniFormat);
 			raw.setValue("Markers/marker_2_color", "invalid color");
 			raw.remove("Markers/marker_2_label");
 			raw.sync();
@@ -1016,11 +1016,11 @@ int main(int argc, char **argv)
 		QFile blocked(dir.path() + "/blocked");
 		CHECK(blocked.open(QIODevice::WriteOnly));
 		blocked.close();
-		QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, blocked.fileName());
+		PluginConfig failed((blocked.fileName() + "/settings.ini").toStdString());
 		auto candidate = config.values();
 		candidate.marker_types[0].label = "Must not apply";
-		CHECK(!config.save(candidate));
-		CHECK(config.values().marker_types[0].label != "Must not apply");
+		CHECK(!failed.save(candidate));
+		CHECK(failed.values().marker_types[0].label != "Must not apply");
 		std::cout
 			<< "PASS application lifecycle, settings conversion/failure, history and serialization without OBS or Widgets\n";
 		return 0;

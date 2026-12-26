@@ -1,3 +1,4 @@
+#include "translation.hpp"
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <plugin-support.h>
@@ -72,10 +73,9 @@ bool obs_module_load(void)
 	g_runtime = std::make_unique<PluginRuntime>(*main_win);
 	g_dock_widget = new DockWidget(g_runtime->controller, g_runtime->config, g_runtime->exporters, main_win);
 
-	if (!obs_frontend_add_dock_by_id(
-		    "obs_timestamp_memo_dock",
-		    QCoreApplication::translate("TimestampMemo", "Timestamp Memo & Markers").toUtf8().constData(),
-		    g_dock_widget.data())) {
+	if (!obs_frontend_add_dock_by_id("obs_timestamp_memo_dock",
+					 memo::text("Timestamp Memo & Markers").toUtf8().constData(),
+					 g_dock_widget.data())) {
 		delete g_dock_widget.data();
 		cleanup();
 		obs_frontend_remove_event_callback(on_frontend_event, nullptr);

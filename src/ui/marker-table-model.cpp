@@ -1,3 +1,4 @@
+#include "translation.hpp"
 #include "marker-table-model.hpp"
 
 #include <QBrush>
@@ -39,7 +40,7 @@ QVariant MarkerTableModel::data(const QModelIndex &index, int role) const
 		case Col_Comment:
 			return QString::fromStdString(m.comment);
 		case Col_Status:
-			return m.is_paused ? tr("PAUSED") : tr("REC");
+			return m.is_paused ? memo::text("PAUSED") : memo::text("REC");
 		default:
 			return QVariant();
 		}
@@ -85,15 +86,15 @@ QVariant MarkerTableModel::headerData(int section, Qt::Orientation orientation, 
 		case Col_Id:
 			return "#";
 		case Col_Timecode:
-			return tr("Timecode");
+			return memo::text("Timecode");
 		case Col_Frame:
-			return tr("Frame");
+			return memo::text("Frame");
 		case Col_Label:
-			return tr("Label");
+			return memo::text("Label");
 		case Col_Comment:
-			return tr("Comment / Memo");
+			return memo::text("Comment / Memo");
 		case Col_Status:
-			return tr("Status");
+			return memo::text("Status");
 		default:
 			return QVariant();
 		}

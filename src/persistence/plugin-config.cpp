@@ -1,17 +1,14 @@
 #include "plugin-config.hpp"
 
 #include <QSettings>
-#include <QStandardPaths>
 #include <QDir>
 #include <QColor>
 #include <QFileInfo>
-#include <memory>
 
 namespace {
-PluginSettings read_settings(QSettings &settings)
+constexpr int schema_version = 2;
+PluginSettings read_settings(QSettings &settings, PluginSettings value)
 {
-	PluginSettings value;
-
 	settings.beginGroup("Markers");
 	for (int i = 0; i < 4; ++i) {
 		QString prefix = QString("marker_%1_").arg(i + 1);
@@ -26,18 +23,19 @@ PluginSettings read_settings(QSettings &settings)
 	settings.endGroup();
 
 	settings.beginGroup("AutoExport");
-	value.auto_export.json = settings.value("json", true).toBool();
-	value.auto_export.csv = settings.value("csv", false).toBool();
-	value.auto_export.edl = settings.value("edl", false).toBool();
-	value.auto_export.srt = settings.value("srt", false).toBool();
-	value.auto_export.vtt = settings.value("vtt", false).toBool();
-	value.auto_export.youtube = settings.value("youtube", false).toBool();
-	value.auto_export.markdown = settings.value("markdown", false).toBool();
-	value.auto_export.xml = settings.value("xml", false).toBool();
+	value.auto_export.json = settings.value("json", value.auto_export.json).toBool();
+	value.auto_export.csv = settings.value("csv", value.auto_export.csv).toBool();
+	value.auto_export.edl = settings.value("edl", value.auto_export.edl).toBool();
+	value.auto_export.srt = settings.value("srt", value.auto_export.srt).toBool();
+	value.auto_export.vtt = settings.value("vtt", value.auto_export.vtt).toBool();
+	value.auto_export.youtube = settings.value("youtube", value.auto_export.youtube).toBool();
+	value.auto_export.markdown = settings.value("markdown", value.auto_export.markdown).toBool();
+	value.auto_export.xml = settings.value("xml", value.auto_export.xml).toBool();
 	settings.endGroup();
 
 	settings.beginGroup("General");
-	value.show_status_bar_notification = settings.value("show_status_bar_notification", true).toBool();
+	value.show_status_bar_notification =
+		settings.value("show_status_bar_notification", value.show_status_bar_notification).toBool();
 	settings.endGroup();
 	return value;
 }
@@ -45,56 +43,40 @@ PluginSettings read_settings(QSettings &settings)
 
 bool PluginConfig::load()
 {
-	if (file_path_) {
-		if (file_path_->empty())
+	if (file_path_.empty())
+		return false;
+	const auto path = QString::fromStdString(file_path_);
+	auto candidate = defaults_;
+	if (QFileInfo::exists(path)) {
+		QSettings settings(path, QSettings::IniFormat);
+		if (settings.value("SchemaVersion").toInt() != schema_version)
 			return false;
-		const auto path = QString::fromStdString(*file_path_);
-		if (!QFileInfo::exists(path)) {
-			QSettings legacy(format_, QSettings::UserScope, "oz-coden", "obs-timestamp-memo");
-			auto migrated = read_settings(legacy);
-			if (legacy.status() != QSettings::NoError)
-				return false;
-			return save(migrated); // Commit migration before changing active settings; keep legacy data.
-		}
-		QSettings current(path, QSettings::IniFormat);
-		if (current.value("SchemaVersion", 1).toInt() != 1)
+		candidate = read_settings(settings, defaults_);
+		if (settings.status() != QSettings::NoError)
 			return false;
-		auto candidate = read_settings(current);
-		if (current.status() != QSettings::NoError)
-			return false;
-		values_ = std::move(candidate);
-	} else {
-		QSettings legacy(format_, QSettings::UserScope, "oz-coden", "obs-timestamp-memo");
-		auto candidate = read_settings(legacy);
-		if (legacy.status() != QSettings::NoError)
-			return false;
-		values_ = std::move(candidate);
 	}
+	values_ = std::move(candidate);
 	emit configChanged();
 	return true;
 }
 
 bool PluginConfig::save(const PluginSettings &value)
 {
-	std::unique_ptr<QSettings> owned;
-	if (file_path_) {
-		if (file_path_->empty())
-			return false;
-		QFileInfo file(QString::fromStdString(*file_path_));
-		if (!file.dir().mkpath("."))
-			return false;
-		owned = std::make_unique<QSettings>(file.filePath(), QSettings::IniFormat);
-	} else {
-		owned = std::make_unique<QSettings>(format_, QSettings::UserScope, "oz-coden", "obs-timestamp-memo");
-	}
-	auto &settings = *owned;
+	QFileInfo file(QString::fromStdString(file_path_));
+	if (file_path_.empty() || !file.dir().mkpath("."))
+		return false;
+	QSettings settings(file.filePath(), QSettings::IniFormat);
 	settings.setAtomicSyncRequired(true);
-	settings.setValue("SchemaVersion", 1);
+	settings.setValue("SchemaVersion", schema_version);
 
 	settings.beginGroup("Markers");
 	for (int i = 0; i < 4; ++i) {
 		QString prefix = QString("marker_%1_").arg(i + 1);
-		settings.setValue(prefix + "label", QString::fromStdString(value.marker_types[i].label));
+		// Keep unmodified labels in the current OBS language on the next launch.
+		if (value.marker_types[i].label == defaults_.marker_types[i].label)
+			settings.remove(prefix + "label");
+		else
+			settings.setValue(prefix + "label", QString::fromStdString(value.marker_types[i].label));
 		settings.setValue(prefix + "color", QString::fromStdString(value.marker_types[i].color));
 	}
 	settings.endGroup();

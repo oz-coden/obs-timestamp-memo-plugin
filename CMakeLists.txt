@@ -55,8 +55,8 @@ target_sources(
     src/persistence/unsaved-documents.hpp
     src/exporters/auto-export.cpp
     src/exporters/auto-export.hpp
-    src/application/plugin-runtime.hpp
-    src/application/plugin-runtime.cpp
+    src/obs/plugin-runtime.hpp
+    src/obs/plugin-runtime.cpp
     src/application/recording-gateway.hpp
     src/core/plugin-settings.hpp
     src/core/recording-timeline.hpp
@@ -99,6 +99,7 @@ target_sources(
     src/exporters/xml-exporter.cpp
     src/obs/obs-bridge.hpp
     src/obs/obs-bridge.cpp
+    src/application/translation.hpp
     src/obs/obs-translator.cpp
     src/obs/status-notifier.hpp
     src/obs/status-notifier.cpp

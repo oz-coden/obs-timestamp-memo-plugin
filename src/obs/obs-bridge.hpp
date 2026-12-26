@@ -62,8 +62,8 @@ private:
 	std::optional<uint64_t> keyframe_ns_;
 	mutable VideoFrameRate clock_fps_;
 	std::string hotkeys_path_;
-	bool hotkeys_checked_ = false, hotkeys_writable_ = true;
-	bool load_global_hotkeys();
+	bool hotkeys_writable_ = true;
+	void load_global_hotkeys();
 	bool save_global_hotkeys();
 	void load_hotkey_bindings(obs_data_t *data);
 };

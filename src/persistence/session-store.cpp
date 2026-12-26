@@ -1,5 +1,5 @@
+#include "translation.hpp"
 #include "session-store.hpp"
-#include <QCoreApplication>
 #include <QJsonParseError>
 #include "session-codec.hpp"
 #include <algorithm>
@@ -206,8 +206,7 @@ bool SessionStore::load(const std::string &path, RecordingSession &session)
 {
 	last_error_.clear();
 	if (journaling()) {
-		last_error_ = QCoreApplication::translate("TimestampMemo",
-							  "Cannot open a document while its journal is active.");
+		last_error_ = memo::text("Cannot open a document while its journal is active.");
 		return false;
 	}
 	QFile file(QString::fromStdString(path));
@@ -224,11 +223,10 @@ bool SessionStore::load(const std::string &path, RecordingSession &session)
 	const auto doc = QJsonDocument::fromJson(bytes, &parse);
 	if (!doc.isObject()) {
 		last_error_ = parse.error != QJsonParseError::NoError
-				      ? QCoreApplication::translate("TimestampMemo", "JSON syntax error at byte %1: %2")
+				      ? memo::text("JSON syntax error at byte %1: %2")
 						.arg(parse.offset)
 						.arg(parse.errorString())
-				      : QCoreApplication::translate("TimestampMemo",
-								    "Expected a JSON object at the document root.");
+				      : memo::text("Expected a JSON object at the document root.");
 		return false;
 	}
 	if (!SessionCodec::decode(doc.object(), session, &last_error_))
@@ -249,8 +247,7 @@ bool SessionStore::adopt_read(SessionStore &&reader)
 }
 bool SessionStore::recover(const std::string &path, RecordingSession &session)
 {
-	last_error_ =
-		QCoreApplication::translate("TimestampMemo", "Cannot recover a document while its journal is active.");
+	last_error_ = memo::text("Cannot recover a document while its journal is active.");
 	if (journaling())
 		return false;
 	last_error_.clear();
@@ -268,8 +265,7 @@ bool SessionStore::recover(const std::string &path, RecordingSession &session)
 		VideoFrameRate fps;
 		while (!file.atEnd()) {
 			++line_number;
-			last_error_ = QCoreApplication::translate("TimestampMemo",
-								  "Invalid journal operation or marker reference.");
+			last_error_ = memo::text("Invalid journal operation or marker reference.");
 			auto raw = file.readLine(), line = raw.trimmed();
 			if (line.isEmpty())
 				continue;
@@ -278,10 +274,9 @@ bool SessionStore::recover(const std::string &path, RecordingSession &session)
 			if (!doc.isObject()) {
 				if (file.atEnd() && !raw.endsWith('\n'))
 					break;
-				last_error_ =
-					QCoreApplication::translate("TimestampMemo", "JSON syntax error at byte %1: %2")
-						.arg(parse.offset)
-						.arg(parse.errorString());
+				last_error_ = memo::text("JSON syntax error at byte %1: %2")
+						      .arg(parse.offset)
+						      .arg(parse.errorString());
 				return false;
 			}
 			auto obj = doc.object();
@@ -314,10 +309,9 @@ bool SessionStore::recover(const std::string &path, RecordingSession &session)
 								 fps, m, &last_error_) ||
 				    !ids.insert(m.id).second) {
 					if (last_error_.isEmpty())
-						last_error_ = QCoreApplication::translate(
-							"TimestampMemo", "Expected a unique marker ID.");
+						last_error_ = memo::text("Expected a unique marker ID.");
 					const auto marker = obj.contains("marker") ? obj["marker"].toObject() : obj;
-					last_error_ = QCoreApplication::translate("TimestampMemo", "Marker ID %1: %2")
+					last_error_ = memo::text("Marker ID %1: %2")
 							      .arg(marker["id"].toVariant().toString(), last_error_);
 					return false;
 				}
@@ -353,8 +347,7 @@ bool SessionStore::recover(const std::string &path, RecordingSession &session)
 				root["video_file_path"] = obj["video_path"];
 			} else {
 				last_error_ =
-					QCoreApplication::translate(
-						"TimestampMemo",
+					memo::text(
 						"Field 'op': expected header/add/update/delete/clear/video_path; actual '%1'.")
 						.arg(op.left(80));
 				return false;
@@ -378,11 +371,8 @@ bool SessionStore::recover(const std::string &path, RecordingSession &session)
 		last_error_.clear();
 	else {
 		if (last_error_.isEmpty())
-			last_error_ = QCoreApplication::translate("TimestampMemo",
-								  "Duplicate marker ID or invalid operation.");
-		last_error_ = QCoreApplication::translate("TimestampMemo", "Journal line %1: %2")
-				      .arg(line_number)
-				      .arg(last_error_);
+			last_error_ = memo::text("Duplicate marker ID or invalid operation.");
+		last_error_ = memo::text("Journal line %1: %2").arg(line_number).arg(last_error_);
 	}
 	return ok;
 }

@@ -1,3 +1,4 @@
+#include "translation.hpp"
 #include "obs-bridge.hpp"
 #include <plugin-support.h>
 #include <QCoreApplication>
@@ -40,11 +41,10 @@ void ObsBridge::initialize()
 				      "Timestamp Memo: Focus Memo Input"};
 	for (int i = 0; i < 5; ++i)
 		hotkey_ids_[i] = obs_hotkey_register_frontend(
-			names[i], QCoreApplication::translate("TimestampMemo", descriptions[i]).toUtf8().constData(),
-			on_hotkey, &hotkey_bindings_[i]);
+			names[i], memo::text(descriptions[i]).toUtf8().constData(), on_hotkey, &hotkey_bindings_[i]);
 
 	hotkeys_path_ = config_path("hotkeys.json");
-	hotkeys_checked_ = load_global_hotkeys();
+	load_global_hotkeys();
 	initialized_ = true;
 	if (is_recording())
 		attach_recording_output();
@@ -57,7 +57,8 @@ void ObsBridge::shutdown()
 		return;
 	QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
 	if (hotkeys_writable_ && !save_global_hotkeys())
-		emit integrationWarning("Could not save plugin hotkeys. Previous hotkey data was retained.");
+		emit integrationWarning(
+			memo::text("Could not save plugin hotkeys. Previous hotkey data was retained."));
 	initialized_ = false;
 	detach_recording_output();
 	QCoreApplication::removePostedEvents(this, QEvent::MetaCall);
@@ -127,8 +128,8 @@ void ObsBridge::attach_recording_output()
 		}
 		obs_output_add_packet_callback(recording_output_, on_packet, this);
 		if (!timed_packets)
-			emit integrationWarning(
-				"This recording output has no timed packet callbacks. Marker time uses a recording-start video-clock estimate.");
+			emit integrationWarning(memo::text(
+				"This recording output has no timed packet callbacks. Marker time uses a recording-start video-clock estimate."));
 		signal_handler_connect(obs_output_get_signal_handler(recording_output_), "file_changed",
 				       on_file_changed, this);
 	}
@@ -270,15 +271,15 @@ void ObsBridge::load_hotkey_bindings(obs_data_t *data)
 		obs_data_array_release(bindings);
 	}
 }
-bool ObsBridge::load_global_hotkeys()
+void ObsBridge::load_global_hotkeys()
 {
 	QFile file(QString::fromStdString(hotkeys_path_));
 	if (!file.exists())
-		return false;
+		return;
 	auto invalid = [this]() {
 		hotkeys_writable_ = false;
-		emit integrationWarning("Plugin hotkey data could not be read. The file was retained for recovery.");
-		return true;
+		emit integrationWarning(
+			memo::text("Plugin hotkey data could not be read. The file was retained for recovery."));
 	};
 	if (!file.open(QIODevice::ReadOnly))
 		return invalid();
@@ -298,7 +299,6 @@ bool ObsBridge::load_global_hotkeys()
 		return invalid();
 	load_hotkey_bindings(data);
 	obs_data_release(data);
-	return true;
 }
 bool ObsBridge::save_global_hotkeys()
 {
@@ -331,24 +331,12 @@ bool ObsBridge::save_global_hotkeys()
 	}
 	return file.commit();
 }
-void ObsBridge::on_save(obs_data_t *save_data, bool saving, void *private_data)
+void ObsBridge::on_save(obs_data_t *, bool saving, void *private_data)
 {
 	auto *self = static_cast<ObsBridge *>(private_data);
-	if (!self || !self->initialized_ || !save_data)
-		return;
-	if (saving) {
-		if (self->hotkeys_checked_ && self->hotkeys_writable_ && !self->save_global_hotkeys())
-			emit self->integrationWarning(
-				"Could not save plugin hotkeys. Previous hotkey data was retained.");
-	} else if (!self->hotkeys_checked_) {
-		// One-time import from the current legacy scene collection. Once loaded,
-		// plugin-global bindings take precedence across collection/profile changes.
-		self->load_hotkey_bindings(save_data);
-		self->hotkeys_checked_ = true;
-		if (!self->save_global_hotkeys())
-			emit self->integrationWarning(
-				"Could not migrate plugin hotkeys. Existing scene data was retained.");
-	}
+	if (saving && self && self->initialized_ && self->hotkeys_writable_ && !self->save_global_hotkeys())
+		emit self->integrationWarning(
+			memo::text("Could not save plugin hotkeys. Previous hotkey data was retained."));
 }
 
 void ObsBridge::on_hotkey(void *data, obs_hotkey_id, obs_hotkey_t *, bool pressed)

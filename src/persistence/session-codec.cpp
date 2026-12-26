@@ -1,3 +1,4 @@
+#include "translation.hpp"
 #include "session-codec.hpp"
 #include <QJsonArray>
 #include <QFileInfo>
@@ -7,7 +8,6 @@
 #include <limits>
 #include <unordered_set>
 #include <cmath>
-#include <QCoreApplication>
 #include <QJsonDocument>
 
 QJsonObject SessionCodec::encode_marker(const MemoMarker &m)
@@ -44,29 +44,26 @@ bool integer(const QJsonValue &value, qint64 minimum, qint64 maximum, qint64 &re
 QString actual_value(const QJsonValue &value)
 {
 	if (value.isUndefined())
-		return QCoreApplication::translate("TimestampMemo", "missing");
+		return memo::text("missing");
 	const auto encoded = QString::fromUtf8(QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact));
 	return encoded.mid(1, encoded.size() - 2).left(80);
 }
 bool invalid(QString *error, const QString &field, const QString &expected, const QJsonValue &value)
 {
 	if (error)
-		*error = QCoreApplication::translate("TimestampMemo", "Field '%1': expected %2; actual %3.")
-				 .arg(field, expected, actual_value(value));
+		*error = memo::text("Field '%1': expected %2; actual %3.").arg(field, expected, actual_value(value));
 	return false;
 }
 bool number(const QJsonObject &obj, const char *key, qint64 minimum, qint64 maximum, qint64 &value, QString *error)
 {
 	return integer(obj[key], minimum, maximum, value) ||
-	       invalid(error, key,
-		       QCoreApplication::translate("TimestampMemo", "an integer in [%1, %2]").arg(minimum).arg(maximum),
-		       obj[key]);
+	       invalid(error, key, memo::text("an integer in [%1, %2]").arg(minimum).arg(maximum), obj[key]);
 }
 bool typed(const QJsonObject &obj, const char *key, QJsonValue::Type type, const char *name, QString *error,
 	   bool optional = false)
 {
 	return (optional && !obj.contains(key)) || obj[key].type() == type ||
-	       invalid(error, key, QCoreApplication::translate("TimestampMemo", name), obj[key]);
+	       invalid(error, key, memo::text(name), obj[key]);
 }
 } // namespace
 
@@ -91,8 +88,7 @@ bool SessionCodec::decode_marker(const QJsonObject &obj, const VideoFrameRate &f
 	const auto expected_frame = TimecodeHelper::ms_to_frame_index(static_cast<uint64_t>(ms), fps);
 	if (static_cast<uint64_t>(frame) != expected_frame)
 		return invalid(error, "frame_index",
-			       QCoreApplication::translate("TimestampMemo", "%1 (matching timestamp_ms and FPS)")
-				       .arg(expected_frame),
+			       memo::text("%1 (matching timestamp_ms and FPS)").arg(expected_frame),
 			       obj["frame_index"]);
 	MemoMarker m;
 	m.id = static_cast<uint32_t>(id);
@@ -131,8 +127,7 @@ bool SessionCodec::update_marker(const QJsonObject &obj, const VideoFrameRate &f
 				       obj[it.key()]); // Identity/timing are immutable.
 	}
 	if (!changed)
-		return invalid(error, "update",
-			       QCoreApplication::translate("TimestampMemo", "at least one editable field"), obj);
+		return invalid(error, "update", memo::text("at least one editable field"), obj);
 	return decode_marker(merged, fps, marker, error);
 }
 
@@ -177,12 +172,9 @@ bool SessionCodec::decode(const QJsonObject &root, RecordingSession &session, QS
 		if (!typed(root, key, QJsonValue::String, "a string", error))
 			return false;
 	if (QUuid(root["session_id"].toString()).isNull())
-		return invalid(error, "session_id", QCoreApplication::translate("TimestampMemo", "a non-null UUID"),
-			       root["session_id"]);
+		return invalid(error, "session_id", memo::text("a non-null UUID"), root["session_id"]);
 	if (!QDateTime::fromString(root["started_at_utc"].toString(), Qt::ISODateWithMs).isValid())
-		return invalid(error, "started_at_utc",
-			       QCoreApplication::translate("TimestampMemo", "an ISO 8601 date/time"),
-			       root["started_at_utc"]);
+		return invalid(error, "started_at_utc", memo::text("an ISO 8601 date/time"), root["started_at_utc"]);
 	if (!typed(root, "video_info", QJsonValue::Object, "an object", error) ||
 	    !typed(root, "markers", QJsonValue::Array, "an array", error))
 		return false;
@@ -197,8 +189,7 @@ bool SessionCodec::decode(const QJsonObject &root, RecordingSession &session, QS
 		return false;
 	meta.fps = {static_cast<uint32_t>(num), static_cast<uint32_t>(den)};
 	if (!meta.fps.valid())
-		return invalid(error, "video_info",
-			       QCoreApplication::translate("TimestampMemo", "FPS between 1 and 1000"), video);
+		return invalid(error, "video_info", memo::text("FPS between 1 and 1000"), video);
 	if (video.contains("fps") &&
 	    (!video["fps"].isDouble() || std::abs(video["fps"].toDouble() - meta.fps.fps()) > 0.000001))
 		return invalid(error, "fps", QString::number(meta.fps.fps(), 'g', 15), video["fps"]);
@@ -217,13 +208,12 @@ bool SessionCodec::decode(const QJsonObject &root, RecordingSession &session, QS
 		MemoMarker marker;
 		QString detail;
 		if (!value.isObject())
-			invalid(&detail, "marker", QCoreApplication::translate("TimestampMemo", "an object"), value);
+			invalid(&detail, "marker", memo::text("an object"), value);
 		else if (decode_marker(value.toObject(), meta.fps, marker, &detail) && !ids.insert(marker.id).second)
-			invalid(&detail, "id", QCoreApplication::translate("TimestampMemo", "a unique marker ID"),
-				value.toObject()["id"]);
+			invalid(&detail, "id", memo::text("a unique marker ID"), value.toObject()["id"]);
 		if (!detail.isEmpty()) {
 			if (error)
-				*error = QCoreApplication::translate("TimestampMemo", "Marker #%1 (ID %2): %3")
+				*error = memo::text("Marker #%1 (ID %2): %3")
 						 .arg(row)
 						 .arg(actual_value(value.toObject()["id"]), detail);
 			return false;

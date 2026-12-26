@@ -1,5 +1,5 @@
 #pragma once
-#include <QCoreApplication>
+#include "translation.hpp"
 
 #include "memo-marker.hpp"
 #include "recording-session.hpp"
@@ -28,16 +28,17 @@ public:
 	SessionController(RecordingGateway &bridge, PluginConfig &config, SessionStore &store,
 			  ExporterRegistry &exporters);
 	~SessionController() override;
-	void notify(const std::string &message, int timeout = 3000,
+	void notify(const QString &message, int timeout = 3000,
 		    NotificationSeverity severity = NotificationSeverity::Info)
 	{
-		emit notificationRequested(QCoreApplication::translate("TimestampMemo", message.c_str()), timeout,
-					   severity);
+		emit notificationRequested(message, timeout, severity);
 	}
-	void warn(const std::string &message, int timeout = 5000)
+	void notify(const char *key, int timeout = 3000) { notify(memo::text(key), timeout); }
+	void warn(const QString &message, int timeout = 5000)
 	{
 		notify(message, timeout, NotificationSeverity::Warning);
 	}
+	void warn(const char *key, int timeout = 5000) { warn(memo::text(key), timeout); }
 	QString document_title() const;
 
 	void initialize();
