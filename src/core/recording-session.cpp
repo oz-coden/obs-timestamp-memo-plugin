@@ -20,6 +20,17 @@ void RecordingSession::replace(SessionMetadata metadata, std::vector<MemoMarker>
 		m.timecode_df = TimecodeHelper::frame_index_to_smpte(m.frame_index, metadata_.fps);
 	}
 }
+void RecordingSession::set_initial_video_format(VideoFrameRate fps, uint32_t width, uint32_t height)
+{
+	// OBS can report fallback values at STARTED. Once a marker exists, its
+	// frame index, undo history and recovery header all share this format.
+	if (next_marker_id_ != 1 || !fps.valid() || !width || !height)
+		return;
+	metadata_.fps = fps;
+	metadata_.width = width;
+	metadata_.height = height;
+}
+
 MemoMarker RecordingSession::add_marker(uint64_t ms, int type, const std::string &label, const std::string &color,
 					const std::string &comment, bool paused, std::string created_at)
 {

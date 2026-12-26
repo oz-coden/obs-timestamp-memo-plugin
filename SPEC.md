@@ -12,7 +12,12 @@ the current rendered-video clock to recording presentation time. Packet delivery
 count is not used as the current recording time. Stamping waits for the first
 timed packet when calibration is required.
 
-- Time is stored as a frame index and milliseconds derived using rational FPS.
+- The first stamp fixes the document's frame rate. Video metadata can be
+  refreshed before that stamp. Clock readings and split boundaries use
+  nanoseconds until conversion to the document's relative frame index.
+  Milliseconds are derived from that index using rational FPS.
+- Hotkeys queued before stop are processed with their recording. Inputs from
+  an earlier output never add markers to the next recording.
 - SMPTE NDF and 29.97/59.94 DF formatting are supported.
 - Pause freezes the marker clock; resume excludes the paused interval. Markers
   stamped while paused retain the paused flag.
@@ -113,12 +118,17 @@ power-loss durability and frame-exact muxer recovery are not guaranteed.
 
 The Unsaved menu offers per-document Save JSON as, Export snapshot and Discard.
 A stale menu or file dialog cannot operate on a replaced current document.
+Clear and context-menu edits are canceled if the marker list changes while the
+prompt is open. Reopening an unsaved journal transfers its entry to the active
+document. Reopening the current journal leaves its edits intact.
 Discard removes associated recovery files after confirmation; if removal fails,
 the remaining authoritative recovery data is retained.
 
 Automatic non-JSON exports never overwrite existing files. A collision uses
 `basename.timestamp-memo.<session-id>.<extension>`, followed by a numeric suffix
 if needed. Explicit Export follows the save dialog's overwrite decision.
+Save JSON as and Export both reject destinations used for recovery by the
+active document or any entry in Unsaved.
 
 ## Export formats
 
@@ -202,6 +212,9 @@ See [tests/README.md](tests/README.md) for coverage and
 現在時刻にエンコーダー送出済みパケット数は使いません。校正が必要な出力では最初の時刻付きパケットを待ちます。
 
 - 有理数FPSを使い、フレーム番号とミリ秒を保持します。SMPTE NDF・29.97/59.94 DF表示に対応します。
+- 最初の打刻まで映像情報を再取得し、打刻時に文書のフレームレートを確定します。
+  打刻時刻と分割境界はナノ秒単位で扱い、区間開始からの差を文書のフレーム番号に変換します。
+- 停止前にキューに入ったホットキーはその録画で処理し、次の録画には持ち越しません。
 - 一時停止中は時刻を固定し、再開後は停止期間を除外します。停止中のマーカーには停止フラグを保持します。
 - 分割後は文書・相対時刻を分けます。通知より先に打刻された境界以降のマーカーも新しい文書へ移し、
   ID・ラベル・メモ・色・作成日時を保持して相対フレーム・ms・timecodeを再計算します。
@@ -265,11 +278,14 @@ JSONとジャーナルは`schema_version`が`2.0.0`のものだけを読み込�
 `*.tmp.jsonl`はヘッダーと編集操作を記録する行単位JSONです。復旧時は中断による最終行の欠損を許容し、
 それ以外の不正操作は部分適用せずエラーにします。書込はflushしますが、停電時の永続化保証ではありません。
 未保存メニュー・ファイルダイアログ中に現在の文書が置き換わった場合は操作を中断します。
+全削除の確認中や右クリックメニューの表示中に一覧が変わると、削除や種別変更を中断します。
+未保存のジャーナルを開くとその文書が編集中の文書に移ります。同じジャーナルを再度開いても編集内容を維持します。
 破棄で復旧ファイルを削除し、削除失敗時は残る正本を保持します。
 
 自動の非JSON出力は既存ファイルを上書きせず、衝突時は
 `basename.timestamp-memo.<session-id>.<extension>`と連番を使います。
 明示的なExportでは保存ダイアログの上書き判断に従います。
+編集中の文書や未保存一覧が使っている復旧ファイルは、JSONの別名保存やExportの保存先に指定できません。
 
 ### 出力形式
 

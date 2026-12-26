@@ -226,7 +226,7 @@ static void exports(const QString &dir)
 	CHECK(vtt.find("<tag>") == std::string::npos);
 	QPointer<QLayout> layout_guard;
 	{
-		ExportDialog dialog(snapshot, catalogue);
+		ExportDialog dialog(snapshot, catalogue, [](const std::string &) { return false; });
 		layout_guard = dialog.findChild<QGroupBox *>()->layout();
 		snapshot.clear_markers();
 		dialog.findChild<QButtonGroup *>()->button(5)->setChecked(true);
@@ -347,7 +347,7 @@ static void metadata_caching(const QString &dir, QMainWindow &window)
 	CHECK(first.fps.num == 60000 && first.width == 1920);
 	const auto queries = FakeObs::metadata_queries();
 	FakeObs::set_frames(120);
-	CHECK(bridge.snapshot().total_frames == 120);
+	CHECK(bridge.snapshot().presentation_ns == 2002000000ULL);
 	CHECK(bridge.snapshot().fps.num == first.fps.num);
 	CHECK(FakeObs::metadata_queries() == queries);
 	FakeObs::replace_encoder(2, 1280, 720);
@@ -511,34 +511,34 @@ static void presentation_time(const QString &dir, QMainWindow &window)
 	CHECK(FakeObs::packet_callbacks() == 1);
 	FakeObs::set_frames(30);                 // Encoded output has delivered only half a second.
 	FakeObs::set_video_clock(2000000000ULL); // The rendered video is already at one second.
-	CHECK(bridge.snapshot().total_frames == 60 && bridge.snapshot().clock_ready);
+	CHECK(bridge.snapshot().presentation_ns == 1000000000ULL && bridge.snapshot().clock_ready);
 	// B-frame delivery order does not rewind the calibration anchor.
 	FakeObs::video_packet(12, 60, 1200000000ULL);
-	CHECK(bridge.snapshot().total_frames == 60);
+	CHECK(bridge.snapshot().presentation_ns == 1000000000ULL);
 	FakeObs::set_paused(true);
 	FakeObs::set_video_clock(9000000000ULL);
-	CHECK(bridge.snapshot().total_frames == 60);
+	CHECK(bridge.snapshot().presentation_ns == 1000000000ULL);
 	FakeObs::set_paused(false);
 	FakeObs::set_video_clock(10000000000ULL);
-	CHECK(bridge.snapshot().total_frames == 120);
+	CHECK(bridge.snapshot().presentation_ns == 2000000000ULL);
 	FakeObs::video_packet(54, 60, 1900000000ULL); // Delayed pre-pause packet.
-	CHECK(bridge.snapshot().total_frames == 120);
+	CHECK(bridge.snapshot().presentation_ns == 2000000000ULL);
 	FakeObs::video_packet(90, 60, 9500000000ULL, true);
-	CHECK(bridge.snapshot().total_frames == 120);
+	CHECK(bridge.snapshot().presentation_ns == 2000000000ULL);
 	uint64_t boundary = 0;
 	QObject::connect(&bridge, &RecordingGateway::recordingFileChanged,
-			 [&boundary](const QString &, uint64_t frame) { boundary = frame; });
+			 [&boundary](const QString &, uint64_t time_ns) { boundary = time_ns; });
 	// The stub split publishes a keyframe PTS; verify that the queued event uses
 	// that presentation boundary rather than the number of output packets.
 	FakeObs::split(dir + "/clock-next.mkv", 180);
 	bridge.drain_pending_events();
-	CHECK(boundary == 180);
+	CHECK(boundary == 3000000000ULL);
 	FakeObs::stop();
 	CHECK(FakeObs::packet_callbacks() == 0 && FakeObs::output_refs() == 0);
 	FakeObs::set_rate(60000, 1001);
 	FakeObs::start(dir + "/clock-fractional.mkv");
 	FakeObs::set_video_clock(2001000000ULL);
-	CHECK(bridge.snapshot().total_frames == 60);
+	CHECK(bridge.snapshot().presentation_ns == 1001000000ULL);
 	FakeObs::stop();
 	FakeObs::timed_packets(false);
 	int estimates = 0;
@@ -755,6 +755,104 @@ static void localization(const QString &dir, QMainWindow &window)
 	FakeObs::reset(&window, dir + "/fallback");
 }
 
+static void worker_hotkeys_at_stop(const QString &dir, QMainWindow &window)
+{
+	FakeObs::reset(&window, dir + "/hotkey-cache");
+	FakeObs::set_rate(60, 1);
+	FakeObs::set_encoder(1, 1920, 1080);
+	CHECK(obs_module_load());
+	auto &controller = qobject_cast<DockWidget *>(FakeObs::dock()->widget())->controller();
+	FakeObs::start(dir + "/worker-stop.mkv", 30);
+	std::thread hotkeys([] {
+		FakeObs::hotkey(1);
+		FakeObs::hotkey(2);
+	});
+	hotkeys.join();
+	FakeObs::stop();
+	const auto stopped = controller.session().get_markers();
+	FakeObs::start(dir + "/worker-next.mkv", 10);
+	drain();
+	FakeObs::stop();
+	CHECK(!QFile::exists(dir + "/worker-next.json"));
+	CHECK(stopped.size() == 2 && stopped[0].type_index == 1 && stopped[1].type_index == 2);
+	CHECK(QFile::exists(dir + "/worker-stop.json"));
+	std::thread idle([] { FakeObs::hotkey(0); });
+	idle.join();
+	FakeObs::start(dir + "/worker-idle.mkv", 20);
+	drain();
+	FakeObs::stop();
+	CHECK(!QFile::exists(dir + "/worker-idle.json"));
+	obs_module_unload();
+}
+
+static void clear_confirmation_race(const QString &dir, QMainWindow &window)
+{
+	FakeObs::reset(&window, dir + "/confirm-cache");
+	CHECK(obs_module_load());
+	auto *dock = qobject_cast<DockWidget *>(FakeObs::dock()->widget());
+	auto &controller = dock->controller();
+	FakeObs::start(dir + "/confirm.mkv", 30);
+	CHECK(controller.trigger_quick_marker(0));
+	QTimer::singleShot(0, [&] {
+		auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+		CHECK(box);
+		CHECK(controller.trigger_quick_marker(1, "new marker"));
+		box->button(QMessageBox::Yes)->click();
+	});
+	CHECK(QMetaObject::invokeMethod(dock, "onClearClicked", Qt::DirectConnection));
+	CHECK(controller.session().get_markers().size() == 2);
+	CHECK(controller.session().get_markers().back().comment == "new marker");
+	QTimer::singleShot(0, [] {
+		auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+		CHECK(box);
+		box->button(QMessageBox::Yes)->click();
+	});
+	CHECK(QMetaObject::invokeMethod(dock, "onClearClicked", Qt::DirectConnection));
+	CHECK(controller.session().get_markers().empty());
+	FakeObs::stop();
+	CHECK(!QFile::exists(dir + "/confirm.json"));
+	obs_module_unload();
+}
+
+static void late_recording_metadata(const QString &dir, QMainWindow &window)
+{
+	FakeObs::reset(&window, dir + "/late-video");
+	FakeObs::set_rate(30, 1);
+	FakeObs::set_encoder(1, 1280, 720);
+	FakeObs::video_info_available(false);
+	CHECK(obs_module_load());
+	auto &controller = qobject_cast<DockWidget *>(FakeObs::dock()->widget())->controller();
+	FakeObs::start(dir + "/late-video.mkv", 30);
+	FakeObs::video_info_available(true);
+	FakeObs::set_rate(0, 1);
+	controller.check_recording_file_changed();
+	FakeObs::set_rate(30, 1);
+	CHECK(controller.trigger_quick_marker(1));
+	CHECK(controller.session().get_markers().front().timestamp_ms == 1000);
+	CHECK(controller.session().frame_rate().num == 30);
+	// Refresh the encoder while the document already has a 30 fps frame grid.
+	FakeObs::set_rate(60, 1);
+	FakeObs::replace_encoder(1, 1280, 720);
+	FakeObs::set_frames(120);
+	CHECK(controller.trigger_quick_marker(2));
+	CHECK(controller.session().get_markers().back().frame_index == 60);
+	FakeObs::split(dir + "/late-video-next.mkv", 90);
+	drain();
+	CHECK(controller.session().frame_rate().num == 30);
+	CHECK(controller.session().get_markers().size() == 1);
+	CHECK(controller.session().get_markers().front().frame_index == 15);
+	FakeObs::set_frames(180);
+	CHECK(controller.trigger_quick_marker(0));
+	FakeObs::stop();
+	SessionStore reader;
+	RecordingSession result;
+	CHECK(reader.load((dir + "/late-video-next.json").toStdString(), result));
+	CHECK(result.get_markers().size() == 2);
+	CHECK(result.get_markers()[0].timestamp_ms == 500);
+	CHECK(result.get_markers()[1].timestamp_ms == 1500);
+	obs_module_unload();
+}
+
 int main(int argc, char **argv)
 {
 	QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -770,6 +868,9 @@ int main(int argc, char **argv)
 	QMainWindow window;
 	FakeObs::reset(&window, dir.path() + "/fallback");
 	try {
+		worker_hotkeys_at_stop(dir.path(), window);
+		clear_confirmation_race(dir.path(), window);
+		late_recording_metadata(dir.path(), window);
 		unsaved_menu_document_changes(dir.path(), window);
 		notification_severity(dir.path());
 		presentation_time(dir.path(), window);

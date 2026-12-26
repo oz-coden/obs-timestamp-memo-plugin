@@ -8,6 +8,7 @@ class QJsonObject;
 class SessionStore {
 public:
 	explicit SessionStore(std::string cache_directory = "") : cache_directory_(std::move(cache_directory)) {}
+	static bool same_file(const std::string &a, const std::string &b);
 	void reset();
 	bool begin(const RecordingSession &session);
 	bool finish(const RecordingSession &session, bool save_json, std::string *path = nullptr);

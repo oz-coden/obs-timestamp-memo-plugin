@@ -438,7 +438,9 @@ void DockWidget::onExportClicked()
 void DockWidget::show_export(const RecordingSession &session)
 {
 	if (!export_dialog_) {
-		export_dialog_ = new ExportDialog(session, exporters_, this);
+		export_dialog_ = new ExportDialog(
+			session, exporters_,
+			[this](const std::string &path) { return controller_.owns_recovery_path(path); }, this);
 		export_dialog_->setAttribute(Qt::WA_DeleteOnClose);
 	} else
 		export_dialog_->set_snapshot(session);
@@ -463,14 +465,18 @@ void DockWidget::onClearClicked()
 	if (table_model_->get_markers().empty())
 		return;
 
-	const auto session_id = controller_.session().session_id();
+	const auto revision = controller_.document_revision();
 	QPointer<DockWidget> guard(this);
 	auto btn = QMessageBox::question(this, memo::text("Clear Markers"),
 					 memo::text("Are you sure you want to clear all markers?"),
 					 QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-	if (guard && btn == QMessageBox::Yes && controller_.session().session_id() == session_id) {
-		controller_.clear_markers();
+	if (!guard || btn != QMessageBox::Yes)
+		return;
+	if (controller_.document_revision() != revision) {
+		controller_.warn("The markers changed. Review the list and try again.");
+		return;
 	}
+	controller_.clear_markers();
 }
 
 void DockWidget::onMarkerDataChanged(uint32_t marker_id, const QString &label, const QString &comment)
@@ -493,7 +499,7 @@ void DockWidget::onContextMenuRequested(const QPoint &pos)
 	const auto marker = markers[row];
 	auto &controller = controller_;
 	const auto fps = controller.session().frame_rate();
-	const auto session_id = controller.session().session_id();
+	const auto revision = controller.document_revision();
 	const auto session_snapshot = controller.session();
 
 	QPointer<DockWidget> guard(this);
@@ -510,10 +516,12 @@ void DockWidget::onContextMenuRequested(const QPoint &pos)
 	for (int i = 0; i < 4 && i < static_cast<int>(cfg.marker_types.size()); ++i) {
 		QString label = QString::fromStdString(cfg.marker_types[i].label);
 		QAction *act_type = menu_type->addAction(QString("%1: %2").arg(i + 1).arg(label));
-		connect(act_type, &QAction::triggered, this, [this, marker_id = marker.id, session_id, i]() {
+		connect(act_type, &QAction::triggered, this, [this, marker_id = marker.id, revision, i]() {
 			auto &current = controller_;
-			if (current.session().session_id() == session_id)
+			if (current.document_revision() == revision)
 				current.update_marker_type(marker_id, i);
+			else
+				current.warn("The markers changed. Review the list and try again.");
 		});
 	}
 
@@ -534,8 +542,10 @@ void DockWidget::onContextMenuRequested(const QPoint &pos)
 		QGuiApplication::clipboard()->setText(QString::fromStdString(yt));
 		controller_.notify(memo::text("Copied YouTube chapters to clipboard"), 2500);
 	} else if (selected == act_del) {
-		if (controller.session().session_id() == session_id)
+		if (controller.document_revision() == revision)
 			controller.delete_marker(marker.id);
+		else
+			controller.warn("The markers changed. Review the list and try again.");
 	}
 }
 

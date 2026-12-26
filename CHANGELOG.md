@@ -40,6 +40,16 @@
 
 ### Fixed
 
+- Stop and shutdown process queued marker hotkeys and resolve the recording
+  path before releasing the output. Old hotkeys cannot create a JSON file for
+  the next empty recording.
+- Late video metadata and encoder changes preserve marker timing across splits.
+- Reopening a recovery journal keeps one owner. Save and Export protect live
+  recovery files. Resuming after the memory limit keeps carried markers in the
+  current split segment.
+- Clear and context-menu actions check for intervening edits. Deleting a marker
+  now saves the change once.
+
 - Unsaved menu actions reject a changed current document, preventing a stale
   menu from saving, exporting or discarding a different recording.
 - Automatic JSON OFF retains unsaved documents after stop/split and keeps them
@@ -104,6 +114,13 @@
   apostropheにExport時だけapostropheを追加し、保存文書自体は変更しません。
 
 #### 修正
+
+- 録画停止・OBS終了時に、処理待ちの打刻と録画先の確認を済ませてから出力を解放します。
+  直前のホットキーが次の録画に混ざって空の録画にJSONが作られる問題を修正しました。
+- 映像情報の取得が遅れた場合やエンコーダー変更後の分割でも打刻時刻を維持します。
+- 復旧ジャーナルを開き直したときの未保存一覧の重複と、保存・Exportによる復旧ファイルの上書きを防ぎます。
+  メモリ上限で停止した打刻を再開したときも、分割後のマーカーを同じ文書に保持します。
+- 全削除の確認中や右クリックメニュー表示中の変更を検出し、1件削除時の二重保存も修正しました。
 
 - 未保存メニューを開いている間に現在の文書が変わった場合は操作を中断し、別の録画を
   保存・Export・破棄することを防ぎます。

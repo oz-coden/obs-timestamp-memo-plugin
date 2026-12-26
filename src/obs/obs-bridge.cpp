@@ -3,6 +3,8 @@
 #include <plugin-support.h>
 #include <QCoreApplication>
 #include <QEvent>
+#include <QScopedValueRollback>
+#include <QThread>
 #include <limits>
 #include <numeric>
 #include <QFile>
@@ -123,7 +125,6 @@ void ObsBridge::attach_recording_output()
 		{
 			std::lock_guard lock(clock_mutex_);
 			clock_.reset(obs_get_video_frame_time(), !timed_packets);
-			clock_fps_ = metadata_.fps;
 			keyframe_ns_.reset();
 		}
 		obs_output_add_packet_callback(recording_output_, on_packet, this);
@@ -156,25 +157,23 @@ void ObsBridge::on_file_changed(void *data, calldata_t *params)
 	if (!self || !path || !*path)
 		return;
 	QString next_path = QString::fromUtf8(path);
-	uint64_t frames;
+	const auto generation = self->output_generation_.load();
+	uint64_t boundary_ns;
 	{
 		std::lock_guard lock(self->clock_mutex_);
 		// FFmpeg splits on a video keyframe. file_changed does not expose its
 		// PTS; use the most recent observed keyframe, or a clock estimate for
 		// outputs without timed packets. Exact custom-muxer boundaries need
 		// real-file verification (see the manual validation guide).
-		const auto boundary = self->keyframe_ns_ ? *self->keyframe_ns_
-							 : self->clock_.time(obs_get_video_frame_time());
-		frames = TimecodeHelper::ns_to_frame_index(boundary, self->clock_fps_);
+		boundary_ns = self->keyframe_ns_ ? *self->keyframe_ns_ : self->clock_.time(obs_get_video_frame_time());
 	}
-	uint64_t generation = self->output_generation_.load();
 	QMetaObject::invokeMethod(
 		self,
-		[self, next_path, frames, generation]() {
+		[self, next_path, boundary_ns, generation]() {
 			if (!self->initialized_ || generation != self->output_generation_.load())
 				return;
 			self->recording_path_ = next_path.toStdString();
-			emit self->recordingFileChanged(next_path, frames);
+			emit self->recordingFileChanged(next_path, boundary_ns);
 		},
 		Qt::QueuedConnection);
 }
@@ -220,7 +219,7 @@ void ObsBridge::refresh_metadata(obs_encoder_t *encoder) const
 	}
 	metadata_encoder_ = encoder;
 	// A transient video-info failure must remain retryable on the next poll.
-	metadata_valid_ = have_video;
+	metadata_valid_ = have_video && video.fps_num && video.fps_den && metadata_.width && metadata_.height;
 }
 
 void ObsBridge::on_frontend_event(enum obs_frontend_event event, void *private_data)
@@ -247,11 +246,14 @@ void ObsBridge::on_frontend_event(enum obs_frontend_event event, void *private_d
 		emit self->recordingUnpaused();
 		break;
 	case OBS_FRONTEND_EVENT_RECORDING_STOPPED:
-		QCoreApplication::sendPostedEvents(self, QEvent::MetaCall);
+		self->drain_pending_events();
 		emit self->recordingStopped();
 		self->detach_recording_output();
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		self->drain_pending_events();
+		if (self->recording_output_)
+			emit self->recordingStopped();
 		self->shutdown();
 		break;
 	default:
@@ -343,11 +345,24 @@ void ObsBridge::on_hotkey(void *data, obs_hotkey_id, obs_hotkey_t *, bool presse
 {
 	if (!pressed || !data)
 		return;
-	auto *binding = static_cast<HotkeyBinding *>(data);
-	if (binding->index < 4)
-		emit binding->owner->quickMarkerRequested(binding->index);
-	else
-		emit binding->owner->focusMemoRequested();
+	const auto &binding = *static_cast<HotkeyBinding *>(data);
+	auto *self = binding.owner;
+	const auto generation = self->output_generation_.load();
+	// Worker hotkeys and splits share the bridge queue, which is drained
+	// before STOPPED. A callback from an older output cannot stamp a new one.
+	const bool queued = QThread::currentThread() != self->thread();
+	QMetaObject::invokeMethod(
+		self,
+		[self, index = binding.index, generation, queued] {
+			if (!self->initialized_ || generation != self->output_generation_.load())
+				return;
+			QScopedValueRollback guard(self->delivering_hotkey_, queued);
+			if (index < 4)
+				emit self->quickMarkerRequested(index);
+			else
+				emit self->focusMemoRequested();
+		},
+		Qt::AutoConnection);
 }
 
 std::string ObsBridge::config_path(const char *file) const
@@ -371,8 +386,10 @@ RecordingSnapshot ObsBridge::snapshot() const
 		return value;
 	value.recording = is_recording();
 	value.paused = value.recording && is_paused();
-	if (!recording_output_)
+	if (!recording_output_) {
+		value.clock_ready = false;
 		return value;
+	}
 	value.path = get_current_record_file_path();
 	// Encoder identity is cheap to check; fixed metadata is refreshed only
 	// for a new output/encoder. No output is acquired from this polling path.
@@ -381,10 +398,8 @@ RecordingSnapshot ObsBridge::snapshot() const
 		refresh_metadata(encoder);
 	{
 		std::lock_guard lock(clock_mutex_);
-		clock_fps_ = metadata_.fps;
 		value.clock_ready = clock_.ready();
-		value.total_frames =
-			TimecodeHelper::ns_to_frame_index(clock_.time(obs_get_video_frame_time()), metadata_.fps);
+		value.presentation_ns = clock_.time(obs_get_video_frame_time());
 	}
 	value.fps = metadata_.fps;
 	value.width = metadata_.width;
@@ -393,5 +408,7 @@ RecordingSnapshot ObsBridge::snapshot() const
 }
 void ObsBridge::drain_pending_events()
 {
-	QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
+	// A queued hotkey polls the clock. It must not run later callbacks first.
+	if (!delivering_hotkey_)
+		QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
 }

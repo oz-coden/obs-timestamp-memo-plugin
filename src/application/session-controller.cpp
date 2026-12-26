@@ -31,10 +31,16 @@ void SessionController::warn_capture_suspended()
 	     10000);
 }
 
+bool SessionController::owns_recovery_path(const std::string &path) const
+{
+	return SessionStore::same_file(path, store_.cache_path()) || unsaved_.find_by_path(path);
+}
+
 bool SessionController::save_unsaved_document(uint64_t id, const std::string &path)
 {
 	RecordingSession document;
-	if (path.empty() || !read_unsaved_document(id, document) || !exporters_.export_by_id("json", document, path))
+	if (path.empty() || owns_recovery_path(path) || !read_unsaved_document(id, document) ||
+	    !exporters_.export_by_id("json", document, path))
 		return false;
 	unsaved_.acknowledge_saved(id, path);
 	resume_capture();
@@ -44,7 +50,8 @@ bool SessionController::save_unsaved_document(uint64_t id, const std::string &pa
 
 bool SessionController::save_current_document(const std::string &path)
 {
-	if (path.empty() || (is_recording() && !capture_blocked()) || !exporters_.export_by_id("json", session_, path))
+	if (path.empty() || owns_recovery_path(path) || owns_live_segment() ||
+	    !exporters_.export_by_id("json", session_, path))
 		return false;
 	store_.acknowledge_saved(path);
 	document_unsaved_ = false;
@@ -57,13 +64,21 @@ void SessionController::resume_capture()
 {
 	if (!capture_blocked() || !timeline_.active())
 		return;
-	const auto capture = pending_capture_;
-	start_document(capture);
-	if (!capture_blocked()) {
+	if (capture_state_ == Capture::Suspended) {
+		// A delayed split already created this segment with carried markers.
+		// Resume in place so subsequent stamps share its journal and identity.
+		if (unsaved_.over_limit())
+			return;
+		capture_state_ = Capture::Enabled;
+	} else {
+		start_document(pending_capture_);
+		if (capture_blocked())
+			return;
 		emit markersReset(session_.get_markers(), session_.frame_rate());
-		emit videoPathResolved(QString::fromStdString(capture.path));
-		notify("Marker capture resumed. Earlier unsaved documents remain available in Unsaved.", 5000);
+		emit videoPathResolved(QString::fromStdString(session_.video_path()));
 	}
+	notify("Marker capture resumed. Earlier unsaved documents remain available in Unsaved.", 5000);
+	check_journal();
 }
 
 SessionController::SessionController(RecordingGateway &bridge, PluginConfig &config, SessionStore &store,
@@ -122,14 +137,13 @@ void SessionController::shutdown()
 
 	auto &bridge = bridge_;
 	bridge.drain_pending_events();
+	// Resolve a late recording path while the output is still attached.
+	onRecordingStopped();
 	initialized_ = false;
 	poll_timer_.stop();
 	disconnect(&bridge, nullptr, this, nullptr);
 	bridge.shutdown();
 	QCoreApplication::removePostedEvents(this, QEvent::MetaCall);
-	if (timeline_.active() && !finish_segment().ok)
-		warn("Warning: Failed to persist session during shutdown.", 5000);
-	timeline_.stop();
 	preserve_current_document();
 	if (!unsaved_.persist())
 		warn("Warning: Unsaved markers remain only in memory. All recovery storage failed. "
@@ -149,8 +163,13 @@ bool SessionController::is_paused() const
 
 uint64_t SessionController::current_record_ms() const
 {
-	uint64_t frames = bridge_.snapshot().total_frames;
-	return TimecodeHelper::frame_index_to_ms(timeline_.relative_frames(frames), session_.frame_rate());
+	return TimecodeHelper::frame_index_to_ms(current_frame(bridge_.snapshot().presentation_ns),
+						 session_.frame_rate());
+}
+
+uint64_t SessionController::current_frame(uint64_t presentation_ns) const
+{
+	return TimecodeHelper::ns_to_frame_index(timeline_.relative_ns(presentation_ns), session_.frame_rate());
 }
 
 std::string SessionController::current_video_path() const
@@ -187,7 +206,7 @@ bool SessionController::trigger_quick_marker(int type_index, const std::string &
 	bool paused = is_paused();
 
 	MemoMarker m = session_.add_marker_at_frame(
-		timeline_.relative_frames(capture.total_frames), type_index, label, color, comment, paused,
+		current_frame(capture.presentation_ns), type_index, label, color, comment, paused,
 		QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString());
 	if (!m.id) {
 		warn("Marker ID range exhausted. Save this document before starting a new one.", 5000);
@@ -277,7 +296,6 @@ bool SessionController::delete_marker(uint32_t id)
 			if (timeline_.active())
 				store_.record_delete(id);
 			persist_edits();
-			persist_edits();
 			emit markerRemoved(id, static_cast<int>(i));
 			return true;
 		}
@@ -312,7 +330,7 @@ bool SessionController::recover_from_cache(const std::string &path)
 	return open_document(path, DocumentSource::Journal);
 }
 
-bool SessionController::open_document(const std::string &path, DocumentSource source)
+bool SessionController::open_document(std::string path, DocumentSource source)
 {
 	document_error_.clear();
 	if (is_recording() || store_.journaling())
@@ -320,17 +338,34 @@ bool SessionController::open_document(const std::string &path, DocumentSource so
 	SessionStore reader;
 	RecordingSession document;
 	const bool recovery = source == DocumentSource::Journal;
-	const bool loaded = recovery ? reader.recover(path, document) : reader.load(path, document);
+	// Read a retained journal through its original path, even if the user
+	// picked a symlink. A stale journal must never replace newer edits.
+	const auto *owner = unsaved_.find_by_path(path);
+	const bool current = SessionStore::same_file(path, store_.cache_path());
+	if (current && recovery && document_unsaved_ && store_.journal_healthy() &&
+	    QFileInfo::exists(QString::fromStdString(store_.cache_path())))
+		return true;
+	if (current || (owner && (!recovery || owner->memory || owner->recovery_path != owner->journal_path))) {
+		document_error_ = memo::text(
+			"This recovery file is in use. Save the document as JSON from Unsaved before reopening it.");
+		return false;
+	}
+	const auto retained_id = owner ? owner->id : 0;
+	const bool loaded = recovery ? reader.recover(owner ? owner->journal_path : path, document)
+				     : reader.load(path, document);
 	if (!loaded || !preserve_current_document() || !store_.adopt_read(std::move(reader))) {
 		document_error_ = reader.last_error();
 		return false;
 	}
+	if (retained_id)
+		unsaved_.release(retained_id);
 	session_ = std::move(document);
 	history_.clear();
 	++document_revision_;
-	history_path_ = path;
+	history_path_ = std::move(path);
 	recovered_ = recovery;
 	document_unsaved_ = recovery && !session_.get_markers().empty();
+	emit unsavedDocumentsChanged();
 	emit editHistoryChanged();
 	emit markersReset(session_.get_markers(), session_.frame_rate());
 	return true;
@@ -367,7 +402,7 @@ void SessionController::check_journal()
 
 void SessionController::resolve_path(const std::string &path)
 {
-	if (capture_blocked() || !session_.video_path().empty() || path.empty())
+	if (!owns_live_segment() || !session_.video_path().empty() || path.empty())
 		return;
 	session_.set_video_path(path);
 	++document_revision_;
@@ -390,8 +425,10 @@ RecordingSnapshot SessionController::poll_recording_state()
 	if (!is_recording())
 		return capture;
 	resolve_path(capture.path);
-	emit recordTimeChanged(TimecodeHelper::frame_index_to_ms(timeline_.relative_frames(capture.total_frames),
-								 session_.frame_rate()));
+	if (!capture_blocked())
+		session_.set_initial_video_format(capture.fps, capture.width, capture.height);
+	emit recordTimeChanged(
+		TimecodeHelper::frame_index_to_ms(current_frame(capture.presentation_ns), session_.frame_rate()));
 	return capture;
 }
 
@@ -408,7 +445,8 @@ void SessionController::onRecordingStarted()
 
 	emit markersReset(session_.get_markers(), session_.frame_rate());
 	emit sessionStarted(QString::fromStdString(capture.path));
-	notify("Recording started", 2000);
+	if (!capture_blocked())
+		notify("Recording started", 2000);
 	check_journal();
 }
 
@@ -468,12 +506,12 @@ void SessionController::onRecordingStopped()
 	}
 }
 
-void SessionController::onRecordingFileSplit(const QString &path, uint64_t frame_offset)
+void SessionController::onRecordingFileSplit(const QString &path, uint64_t boundary_ns)
 {
 	if (!initialized_ || !timeline_.active() || path.isEmpty() || path.toStdString() == session_.video_path())
 		return;
-	const auto first_frame = timeline_.relative_frames(frame_offset);
-	if (!timeline_.split(frame_offset))
+	const auto first_frame = current_frame(boundary_ns);
+	if (!timeline_.split(boundary_ns))
 		return;
 	auto capture = bridge_.snapshot();
 	capture.path = path.toStdString();
@@ -482,6 +520,9 @@ void SessionController::onRecordingFileSplit(const QString &path, uint64_t frame
 		return;
 	}
 	auto following = session_.take_markers_from_frame(first_frame);
+	// Carried markers already use the previous segment's frame grid.
+	if (!following.empty())
+		capture.fps = session_.frame_rate();
 	for (const auto &marker : following)
 		store_.record_delete(marker.id);
 	const auto result = finish_segment();
@@ -491,7 +532,8 @@ void SessionController::onRecordingFileSplit(const QString &path, uint64_t frame
 
 	emit markersReset(session_.get_markers(), session_.frame_rate());
 	emit videoPathResolved(path);
-	notify(memo::text("Recording split into: %1").arg(path), 3000);
+	if (!capture_blocked())
+		notify(memo::text("Recording split into: %1").arg(path), 3000);
 	check_journal();
 	if (!result.ok)
 		warn("Warning: Previous segment could not be saved. Check the recovery cache and OBS log.", 5000);
@@ -499,8 +541,8 @@ void SessionController::onRecordingFileSplit(const QString &path, uint64_t frame
 
 void SessionController::start_document(const RecordingSnapshot &capture, std::vector<MemoMarker> markers)
 {
-	pending_capture_ = capture;
 	if (!preserve_current_document(!markers.empty())) {
+		pending_capture_ = capture;
 		capture_state_ = Capture::WaitingForDocument;
 		return;
 	}

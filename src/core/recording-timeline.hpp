@@ -9,7 +9,7 @@ public:
 		if (active())
 			return false;
 		phase_ = Phase::Recording;
-		origin_ = 0;
+		origin_ns_ = 0;
 		return true;
 	}
 	bool pause()
@@ -26,11 +26,11 @@ public:
 		phase_ = Phase::Recording;
 		return true;
 	}
-	bool split(uint64_t total)
+	bool split(uint64_t presentation_ns)
 	{
-		if (!active() || total < origin_)
+		if (!active() || presentation_ns < origin_ns_)
 			return false;
-		origin_ = total;
+		origin_ns_ = presentation_ns;
 		return true;
 	}
 	bool stop()
@@ -42,9 +42,12 @@ public:
 	}
 	bool active() const { return phase_ != Phase::Idle; }
 	bool paused() const { return phase_ == Phase::Paused; }
-	uint64_t relative_frames(uint64_t total) const { return total >= origin_ ? total - origin_ : 0; }
+	uint64_t relative_ns(uint64_t presentation_ns) const
+	{
+		return presentation_ns >= origin_ns_ ? presentation_ns - origin_ns_ : 0;
+	}
 
 private:
 	Phase phase_ = Phase::Idle;
-	uint64_t origin_ = 0;
+	uint64_t origin_ns_ = 0;
 };
