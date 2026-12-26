@@ -1,15 +1,93 @@
 #include "recording-session.hpp"
 #include "presentation-clock.hpp"
 #include "recording-timeline.hpp"
-#include "marker-edit-history.hpp"
+#include "marker-editor.hpp"
 #include "text-formats.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <limits>
 #define CHECK(condition) do { if (!(condition)) throw std::runtime_error(#condition); } while (false)
+
+static void marker_edits()
+{
+	using Status = MarkerEditor::Status;
+	using Op = MarkerEditor::Operation;
+	auto types = PluginSettings{}.marker_types;
+	types[1].label = "章";
+	RecordingSession session;
+	session.replace({"recording.mkv", "id", "", {30000, 1001}, 1280, 720});
+	MarkerEditor editor(session);
+	const auto &markers = session.get_markers();
+
+	CHECK(editor.clear().status == Status::Unchanged && !editor.can_undo());
+	CHECK(editor.undo().changes.empty() && editor.redo().changes.empty());
+	auto stamp = editor.stamp(30, -1, "first", true, "created", types);
+	CHECK(stamp.status == Status::Applied && stamp.changes.size() == 1);
+	CHECK(stamp.changes[0].operation == Op::Insert && stamp.changes[0].row == 0);
+	const auto id = stamp.changes[0].id;
+	CHECK(markers[0].id == id && markers[0].label == types[0].label);
+	CHECK(editor.update_type(id, 1, types).status == Status::Applied);
+	CHECK(markers[0].label == "章" && markers[0].color == types[1].color);
+	CHECK(editor.update_data(id, "custom", "", "edited").status == Status::Applied);
+	CHECK(markers[0].color == types[1].color);
+	CHECK(editor.update_type(id, 2, types).status == Status::Applied);
+	CHECK(markers[0].label == "custom" && markers[0].color == types[2].color);
+	CHECK(markers[0].timestamp_ms == 1001 && markers[0].frame_index == 30 && markers[0].is_paused);
+	CHECK(markers[0].created_at_utc == "created");
+	CHECK(editor.undo().status == Status::Applied && markers[0].type_index == 1);
+	CHECK(editor.remove(999).status == Status::Unchanged && editor.can_redo());
+	CHECK(editor.update_data(999, "", "", "").changes.empty());
+	CHECK(editor.redo().status == Status::Applied && markers[0].type_index == 2);
+
+	editor.stamp(45, 3, "second", false, "later", types);
+	const auto second = markers[1];
+	const auto removed = editor.remove(id);
+	CHECK(removed.changes.size() == 1 && removed.changes[0].operation == Op::Remove);
+	CHECK(removed.changes[0].row == 0 && removed.changes[0].id == id);
+	CHECK(editor.undo().status == Status::Applied && markers[0].id == id);
+	CHECK(editor.clear().status == Status::Applied && markers.empty() && !editor.can_redo());
+	const auto restored = editor.undo();
+	CHECK(restored.changes.size() == 2 && markers.size() == 2);
+	for (size_t i = 0; i < markers.size(); ++i) {
+		const auto &change = restored.changes[i];
+		CHECK(change.operation == Op::Insert && change.row == i && change.id == markers[i].id);
+	}
+	CHECK(markers[0].id == id && markers[1].id == second.id);
+	CHECK(editor.redo().status == Status::Applied && markers.empty());
+
+	// Simulate a conflicting second insertion. The first must not leak through.
+	CHECK(session.insert_marker(0, second));
+	const auto conflict = editor.undo();
+	CHECK(conflict.status == Status::HistoryConflict && conflict.changes.empty());
+	CHECK(markers.size() == 1 && markers.front().id == second.id && editor.can_undo());
+	session.clear_markers();
+	CHECK(editor.undo().status == Status::Applied && markers.size() == 2);
+	editor.reset_history();
+	CHECK(!editor.can_undo() && !editor.can_redo() && markers.size() == 2);
+}
+
+static void editor_limits()
+{
+	const auto types = PluginSettings{}.marker_types;
+	RecordingSession session;
+	MarkerEditor editor(session);
+	CHECK(editor.stamp(0, 0, "", false, "", types).status == MarkerEditor::Status::Applied);
+	const auto large = editor.stamp(1, 1, std::string(MarkerEditHistory::max_bytes, 'x'), false, "", types);
+	CHECK(large.status == MarkerEditor::Status::HistoryLimit && large.changes.size() == 1);
+	CHECK(session.get_markers().size() == 2 && !editor.can_undo());
+	auto last = session.get_markers().front();
+	last.id = std::numeric_limits<uint32_t>::max();
+	session.replace({}, {last});
+	const auto rejected = editor.stamp(2, 0, "", false, "", types);
+	CHECK(rejected.status == MarkerEditor::Status::IdExhausted && rejected.changes.empty());
+	CHECK(session.get_markers().size() == 1 && !editor.can_undo());
+}
+
 int main()
 {
 	try {
+		marker_edits();
+		editor_limits();
 		for (auto fps : {VideoFrameRate{30000, 1001}, VideoFrameRate{60000, 1001}, VideoFrameRate{24000, 1001},
 				 VideoFrameRate{60, 1}}) {
 			CHECK(fps.valid());

@@ -78,6 +78,9 @@ target_sources(
     src/persistence/plugin-config.cpp
     src/core/recording-session.hpp
     src/core/recording-session.cpp
+    src/core/marker-edit-history.hpp
+    src/core/marker-editor.hpp
+    src/core/marker-editor.cpp
     src/application/session-controller.hpp
     src/application/session-controller.cpp
     src/exporters/exporter-base.hpp
