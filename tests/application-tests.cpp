@@ -159,6 +159,15 @@ static void bounded_unsaved_protection(const QString &dir)
 	CHECK(controller.unsaved_documents().size() == 8);
 	CHECK(controller.session().get_markers().front().comment == "segment-8");
 	CHECK(!controller.trigger_quick_marker(0));
+	// The next empty recording must never finalize the previous document,
+	// even if its storage becomes writable before the stop event.
+	CHECK(blocked.remove());
+	CHECK(QDir().mkpath(blocked.fileName()));
+	gateway.stop();
+	CHECK(controller.has_unsaved_current());
+	CHECK(QDir(blocked.fileName()).entryList(QDir::Files).isEmpty());
+	gateway.start();
+	CHECK(!controller.can_stamp());
 	CHECK(controller.save_unsaved_document(controller.unsaved_documents().front().id,
 					       (dir + "/bounded-rescue.json").toStdString()));
 	CHECK(controller.can_stamp() && controller.unsaved_documents().size() == 8);
@@ -243,7 +252,6 @@ static void recovery_collision_protection(const QString &dir)
 		const auto marker = original.add_marker_at_frame(60, 0, "label", "#ffffff", "cached", false, "");
 		SessionStore journal(folder.toStdString());
 		CHECK(journal.begin(original));
-		CHECK(journal.append({{"op", "add"}, {"marker", SessionCodec::encode_marker(marker)}}));
 		CHECK(journal.finish(original, false));
 		const auto cache = journal.cache_path();
 		const auto target = folder + "/video.json";
@@ -315,9 +323,6 @@ static void codec_validation(const QString &dir)
 	const auto valid = SessionCodec::encode(source);
 	RecordingSession decoded;
 	CHECK(SessionCodec::decode(valid, decoded));
-	auto legacy = valid;
-	legacy.remove("schema_version");
-	CHECK(SessionCodec::decode(legacy, decoded));
 	QString detail;
 	for (const auto field : {"label", "comment", "frame_index", "timestamp_ms", "is_paused"}) {
 		auto bad = valid;
@@ -347,7 +352,8 @@ static void codec_validation(const QString &dir)
 		CHECK(!detail.isEmpty());
 		CHECK(SessionCodec::encode(decoded) == before);
 	};
-	for (const auto key : {"session_id", "video_file_path", "started_at_utc", "video_info", "markers"}) {
+	for (const auto key : {"schema_version", "session_id", "video_file_path", "video_file_name", "started_at_utc",
+			       "video_info", "markers"}) {
 		auto bad = valid;
 		bad.remove(key);
 		reject(bad);
@@ -355,7 +361,7 @@ static void codec_validation(const QString &dir)
 		bad[key] = false;
 		reject(bad);
 	}
-	for (const auto &schema : {QJsonValue("2.0.0"), QJsonValue(1), QJsonValue("")}) {
+	for (const auto &schema : {QJsonValue("1.0.0"), QJsonValue(1), QJsonValue("")}) {
 		auto bad = valid;
 		bad["schema_version"] = schema;
 		reject(bad);
@@ -363,8 +369,8 @@ static void codec_validation(const QString &dir)
 	auto bad_id = valid;
 	bad_id["session_id"] = "not-a-session-id";
 	reject(bad_id);
-	for (const auto key :
-	     {"id", "timestamp_ms", "frame_index", "type_index", "label", "color", "comment", "is_paused"}) {
+	for (const auto key : {"id", "timestamp_ms", "frame_index", "type_index", "label", "color", "comment",
+			       "is_paused", "created_at_utc", "timecode_ndf", "timecode_df"}) {
 		for (const auto &value : {QJsonValue(), QJsonValue(QJsonArray{})}) {
 			auto bad = valid;
 			auto marker = bad["markers"].toArray().first().toObject();
@@ -411,12 +417,10 @@ static void codec_validation(const QString &dir)
 	large_marker["timestamp_ms"] = static_cast<qint64>(9007199254740992LL);
 	too_large["markers"] = QJsonArray{large_marker};
 	CHECK(!SessionCodec::decode(too_large, decoded));
-	// Legacy journals have no schema; partial updates retain omitted fields.
 	SessionStore journal;
 	source.set_video_path((dir + "/codec.mkv").toStdString());
 	CHECK(journal.begin(source));
 	const auto item = source.get_markers().front();
-	CHECK(journal.append({{"op", "add"}, {"marker", SessionCodec::encode_marker(item)}}));
 	CHECK(journal.finish(source, false));
 	QFile input(QString::fromStdString(journal.cache_path()));
 	CHECK(input.open(QIODevice::ReadOnly));
@@ -424,24 +428,20 @@ static void codec_validation(const QString &dir)
 	input.close();
 	const auto first_line = bytes.indexOf('\n');
 	auto header = QJsonDocument::fromJson(bytes.left(first_line)).object();
-	header.remove("schema_version");
-	auto legacy_bytes = QJsonDocument(header).toJson(QJsonDocument::Compact) + bytes.mid(first_line);
-	const auto legacy_path = dir + "/legacy-codec.tmp.jsonl";
-	QFile legacy_file(legacy_path);
-	CHECK(legacy_file.open(QIODevice::WriteOnly));
-	CHECK(legacy_file.write(legacy_bytes) == legacy_bytes.size());
-	legacy_file.close();
-	SessionStore legacy_reader;
-	CHECK(legacy_reader.recover(legacy_path.toStdString(), decoded));
-	header["schema_version"] = "2.0.0";
-	legacy_bytes = QJsonDocument(header).toJson(QJsonDocument::Compact) + bytes.mid(first_line);
-	CHECK(legacy_file.open(QIODevice::WriteOnly));
-	CHECK(legacy_file.write(legacy_bytes) == legacy_bytes.size());
-	legacy_file.close();
-	const auto legacy_before = SessionCodec::encode(decoded);
-	CHECK(!legacy_reader.recover(legacy_path.toStdString(), decoded));
-	CHECK(legacy_reader.last_error().contains("line 1") && legacy_reader.last_error().contains("schema_version"));
-	CHECK(SessionCodec::encode(decoded) == legacy_before);
+	for (auto version : {QJsonValue(QJsonValue::Undefined), QJsonValue("1.0.0")}) {
+		header["schema_version"] = version;
+		const auto invalid = QJsonDocument(header).toJson(QJsonDocument::Compact) + bytes.mid(first_line);
+		const auto path = dir + "/invalid-schema.tmp.jsonl";
+		QFile file(path);
+		CHECK(file.open(QIODevice::WriteOnly));
+		CHECK(file.write(invalid) == invalid.size());
+		file.close();
+		SessionStore reader;
+		const auto prior = SessionCodec::encode(decoded);
+		CHECK(!reader.recover(path.toStdString(), decoded));
+		CHECK(reader.last_error().contains("line 1") && reader.last_error().contains("schema_version"));
+		CHECK(SessionCodec::encode(decoded) == prior);
+	}
 	auto recover = [&](const QJsonObject &op, bool success) {
 		const auto path = dir + "/codec-test.tmp.jsonl";
 		QFile output(path);
@@ -455,12 +455,19 @@ static void codec_validation(const QString &dir)
 		if (!success)
 			CHECK(SessionCodec::encode(decoded) == prior);
 	};
-	recover({{"op", "update"}, {"id", static_cast<qint64>(item.id)}, {"comment", "partial"}}, true);
-	CHECK(decoded.get_markers().front().label == item.label);
-	CHECK(decoded.get_markers().front().color == item.color);
-	CHECK(decoded.get_markers().front().comment == "partial");
-	recover({{"op", "update"}, {"id", static_cast<qint64>(item.id)}, {"comment", false}}, false);
-	recover({{"op", "update"}, {"id", static_cast<qint64>(item.id)}}, false);
+	auto update = SessionCodec::encode_marker(item);
+	update["comment"] = "full update";
+	recover({{"op", "update"}, {"marker", update}}, true);
+	CHECK(decoded.get_markers().front().comment == "full update");
+	update["is_paused"] = !item.is_paused;
+	recover({{"op", "update"}, {"marker", update}}, false);
+	recover({{"op", "update"}, {"id", static_cast<qint64>(item.id)}, {"comment", "partial"}}, false);
+	recover({{"type", "clear"}}, false);
+	auto other = SessionCodec::encode_marker(item);
+	other["id"] = 99;
+	recover({{"op", "marker"}, {"marker", other}}, false);
+	other["op"] = "add";
+	recover(other, false);
 	recover({{"op", "delete"}, {"id", "1"}}, false);
 	recover({{"op", "video_path"}}, false);
 	recover({{"op", "unsupported"}}, false);

@@ -102,8 +102,7 @@ static void persistence(const QString &dir)
 		CHECK(begin(session_store, session, video.toStdString(), fps, 2560, 1440));
 		auto marker = session.add_marker(1000, 0, "日本語", "#3498db", "comment", false);
 		CHECK(session.update_marker(marker.id, "Cut", "#e74c3c", "changed", 3));
-		CHECK(session_store.append(
-			{{"op", "add"}, {"marker", SessionCodec::encode_marker(session.get_markers().front())}}));
+		CHECK(session_store.record_add(session.get_markers().front()));
 		std::string path;
 		CHECK(session_store.finish(session, true, &path));
 		CHECK(!path.empty());
@@ -137,8 +136,7 @@ static void journaling(const QString &dir)
 	CHECK(begin(first_store, first, video.toStdString(), {60000, 1001}, 1920, 1080));
 	auto marker = first.add_marker(1001, 0, "First", "#3498db", "", false);
 	CHECK(first.update_marker(marker.id, "Type 3", "#e74c3c", "persisted", 3));
-	CHECK(first_store.append(
-		{{"op", "add"}, {"marker", SessionCodec::encode_marker(first.get_markers().front())}}));
+	CHECK(first_store.record_add(first.get_markers().front()));
 	CHECK(first_store.finish(first, false));
 	QStringList before = caches(dir);
 	CHECK(before.size() == 1);
@@ -169,13 +167,12 @@ static void journaling(const QString &dir)
 	SessionStore delayed_store((dir + "/fallback").toStdString());
 	CHECK(begin(delayed_store, delayed, "", {30000, 1001}, 1920, 1080));
 	auto early = delayed.add_marker(1000, 0, "Before path", "#3498db", "early", false);
-	CHECK(delayed_store.append({{"op", "add"}, {"marker", SessionCodec::encode_marker(early)}}));
+	CHECK(delayed_store.record_add(early));
 	QString fallback = dir + "/fallback";
 	CHECK(caches(fallback).size() == 1);
 	QString fallback_cache = fallback + "/" + caches(fallback).front();
 	delayed.set_video_path((dir + "/late.mkv").toStdString());
-	CHECK(delayed_store.append(
-		{{"op", "video_path"}, {"video_path", QString::fromStdString(delayed.video_path())}}));
+	CHECK(delayed_store.record_video_path(delayed.video_path()));
 	CHECK(recovered_store.recover(fallback_cache.toStdString(), recovered));
 	CHECK(recovered.get_markers().at(0).comment == "early");
 	CHECK(recovered.video_path() == (dir + "/late.mkv").toStdString());

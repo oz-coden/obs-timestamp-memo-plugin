@@ -17,7 +17,7 @@ class UnsavedDocuments {
 public:
 	explicit UnsavedDocuments(SessionStore &store) : store_(store) {}
 	void discover();
-	bool retain(const RecordingSession &session, bool journal_current, bool split_partition);
+	bool retain(const RecordingSession &session, bool split_partition);
 	bool read(uint64_t id, RecordingSession &document) const;
 	void acknowledge_saved(uint64_t id, const std::string &path);
 	bool discard(uint64_t id);

@@ -25,14 +25,14 @@ size_t UnsavedDocuments::memory_count() const
 						 [](const auto &entry) { return entry.memory.has_value(); }));
 }
 
-bool UnsavedDocuments::retain(const RecordingSession &session, bool journal_current, bool split_partition)
+bool UnsavedDocuments::retain(const RecordingSession &session, bool split_partition)
 {
 	UnsavedDocument document;
 	document.title = QFileInfo(QString::fromStdString(session.video_path())).fileName().toStdString();
 	if (document.title.empty())
 		document.title = session.session_id().substr(0, 8);
 	document.journal_path = store_.cache_path();
-	if (journal_current && store_.journal_healthy() && QFile::exists(QString::fromStdString(document.journal_path)))
+	if (store_.journal_healthy() && QFile::exists(QString::fromStdString(document.journal_path)))
 		document.recovery_path = document.journal_path;
 	else
 		document.recovery_path = store_.create_recovery_copy(session);

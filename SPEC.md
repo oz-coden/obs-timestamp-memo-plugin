@@ -73,6 +73,17 @@ published. The numeric bounds above are not measured performance targets.
 
 ## Saving and recovery
 
+The first marker starts a recovery journal. Each split, stop or shutdown
+finalizes just the current segment. A segment with zero remaining markers
+produces no automatic files or Unsaved entry. Its own journal is removed.
+A saved document remains editable after recording. Removing its last marker
+updates the existing JSON to an empty list when automatic JSON is enabled.
+
+Documents and journals require `schema_version` equal to `2.0.0`. Each journal
+starts with a header using the same session metadata as JSON. Add and update
+operations contain a complete marker. Updates preserve its ID, timing, pause
+state and creation time. Invalid input leaves the active document unchanged.
+
 ### Automatic JSON on
 
 Stop/split and later edits save the canonical JSON document. Saving uses atomic
@@ -154,10 +165,10 @@ path instead of assuming a platform-specific absolute location.
 | `plugin_config/obs-timestamp-memo/cache/unsaved/` | Retained recovery JSON copies |
 | Beside the recording | Journals and canonical JSON when a recording path is available |
 
-On first use, the old platform QSettings configuration is imported if the new
-INI is absent; legacy data is not deleted. Hotkeys can import bindings from the
-first loaded legacy scene collection. Afterwards plugin-global bindings take
-precedence. Collections not loaded during migration are not imported.
+The plugin uses only its module configuration directory. Settings use
+`SchemaVersion=2`, and the global hotkey file uses `schema_version=1`.
+OBS selects the locale. Default labels are resolved on startup and only custom
+labels are stored. Previously stamped labels are part of the document.
 
 A corrupt global hotkey file is retained and protected from overwrite. Close OBS,
 back it up and repair or move it aside before saving new bindings. Back up the
@@ -165,11 +176,10 @@ configuration and cache together when moving an OBS installation.
 
 ## Compatibility and verification
 
-- Windows/macOS build dependencies pin OBS sources to 31.1.1 and obs-deps/Qt to
-  the versions in `buildspec.json`. The Ubuntu workflow installs native OBS from
-  the OBS PPA and uses its available development libraries; that version is not
-  fixed by the Windows/macOS source pin.
-- Windows x64, macOS universal and Ubuntu 24.04 x86_64 are CI build targets.
+- CI builds against OBS Studio 33.0.3 on Windows x64, macOS universal and Ubuntu
+  26.04 x86_64. `buildspec.json` pins the OBS source archives, obs-deps/Qt and
+  the native Ubuntu OBS package. Ubuntu CI opens the packaged module through
+  libobs and checks all English and Japanese translations.
 - The three automated suites cover domain logic, application behavior and Qt/OBS
   stubs. Encoder/muxer timing, native clipboard/keyboard behavior, real dock
   placement and NLE interoperability still require actual application checks.
@@ -235,6 +245,15 @@ CPU・メモリ使用量の測定値や、特定の録画時間までの性能�
 
 ### 保存・復旧
 
+最初の打刻で復旧ジャーナルを作ります。録画の分割・停止・OBS終了時に区間ごとに判定し、
+マーカーが0件なら自動出力や未保存一覧への追加を行わず、その区間のジャーナルを削除します。
+録画後に保存済み文書を編集して最後のマーカーを削除したときは、JSON自動保存がONなら
+既存のJSONを0件に更新し、削除したマーカーが再読込で復活するのを防ぎます。
+
+JSONとジャーナルは`schema_version`が`2.0.0`のものだけを読み込みます。
+ジャーナルの先頭にはJSONと同じ録画情報があり、追加・更新操作ではマーカーの全項目を記録します。
+更新時にID・時刻・一時停止状態・作成日時は変更できません。
+
 **JSON自動保存ON**では停止・分割・停止後の編集で最終状態を保存します。原子的に置換し、既存の保存先は
 セッションID・開始日時が一致する場合だけ更新します。他の文書、不正JSON、読めないファイルを無断上書きしません。
 
@@ -284,16 +303,17 @@ Export/Settingsはmodelessで再利用します。Exportを開き直すと現在
 | `plugin_config/obs-timestamp-memo/cache/unsaved/` | 保持する復旧JSONコピー |
 | 動画ファイルの隣 | パス確定時のジャーナル・恒久JSON |
 
-新INIがなければ旧QSettingsを初回移行し、旧データは削除しません。旧ホットキーは最初に読み込んだ
-シーンコレクションから移行でき、その後はプラグイン共通割当を優先します。未読込コレクションは移行できません。
+設定はモジュール専用ディレクトリのINI（`SchemaVersion=2`）から、ホットキーは
+`hotkeys.json`（`schema_version=1`）から読み込みます。初期ラベルは起動時のOBSの言語に従い、
+カスタム名だけを設定に保存します。打刻したラベルは文書に保存されます。
 不正なホットキーファイルは上書きせず保持します。OBS終了後にバックアップし、修復・退避してから再設定してください。
 OBS環境を移す場合は設定とcacheを一緒にバックアップしてください。
 
 ### 互換性・検証状況
 
-- Windows/macOSはOBS 31.1.1のソースと`buildspec.json`のobs-deps/Qtを使います。
-  UbuntuではOBS PPAのネイティブパッケージを導入するため、このソース固定はUbuntuの依存バージョンには適用されません。
-- CI対象はWindows x64、macOS universal、Ubuntu 24.04 x86_64です。
+- CIはWindows x64・macOS universal・Ubuntu 26.04 x86_64でOBS Studio 33.0.3を使います。
+  OBSのソース、obs-deps・QtとUbuntu向けOBSパッケージは`buildspec.json`に固定しています。
+  Ubuntuでは配布物をlibobsで開き、日本語・英語の全翻訳を検証します。
 - 自動テストはドメイン・アプリケーション・Qt/OBSスタブの3層です。エンコーダー・muxerの実際の時刻、
   ネイティブClipboard・キー操作、ドック配置、NLE互換性は実機での確認が必要です。
 - macOSのDeveloper ID署名・公証には保守者の認証情報が必要です。アーカイブ生成・CI成功だけでは公証済みを意味しません。

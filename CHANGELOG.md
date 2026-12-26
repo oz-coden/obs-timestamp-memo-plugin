@@ -22,9 +22,14 @@
 - Recording timestamps use the rendered video clock calibrated to recording
   packet CTS/PTS, rather than the count of packets already delivered by the
   encoder. Pause freezes the clock; resume excludes the paused interval.
-- Settings and hotkeys use OBS's plugin-global configuration location, including
-  portable installations. Existing QSettings values and hotkeys from a loaded
-  legacy scene collection are migrated where available.
+- Target OBS Studio 33.0.3 and the OBS 33 plugin layout on Windows and Linux.
+- Start recovery on the first marker. Skip automatic output for empty segments,
+  including those cleared before a split, stop or shutdown.
+- Localize default labels, export controls and notifications via OBS. Only
+  customized labels are persisted.
+- **Breaking change** — Settings use schema 2 and JSON documents and journals
+  use 2.0.0. Settings and hotkeys are read only from the module directory.
+  Export needed notes with the previous build before upgrading.
 - Automatic non-JSON exports use an alternate filename when the target already
   exists, preserving files from other sessions or tools.
 - Markdown exports show the video basename instead of its absolute path and
@@ -88,8 +93,11 @@
   Windows ZIPの構成をOBSへコピーして導入できる配置に変更しました。
 - 打刻時刻をencoder送出packet数ではなく、packet CTS/PTSで校正した描画video clock
   から求める方式へ変更。pause中は固定し、resume後は停止期間を除外します。
-- 設定とhotkeyをOBSのplugin共通configへ保存。portable版にも対応し、旧QSettingsと
-  読込済みscene collectionの既存hotkeyを可能な範囲で移行します。
+- OBS Studio 33.0.3向けに更新し、WindowsとLinuxの配布物をOBS 33の配置に合わせました。
+- 最初の打刻で復旧記録を開始し、分割・停止・終了時にマーカーが0件の区間は自動出力を省きます。
+- 初期ラベル、出力画面、通知をOBSの言語で表示し、変更したラベルだけを設定に保存します。
+- **破壊的変更** — 設定は形式2、JSONと復旧ジャーナルは形式2.0.0に統一しました。
+  設定とホットキーはプラグイン専用フォルダから読み込みます。更新前に旧版で必要なメモを書き出してください。
 - 自動非JSON Exportは既存ファイルがあれば別名を使い、他session・他ツールの出力を保護します。
 - Markdownの動画情報は絶対pathからbasenameへ変更し、label・comment・改行をescapeします。
 - CSVの連番`Index`と永続`Marker ID`を分離。数式として解釈され得る文字列と先頭の

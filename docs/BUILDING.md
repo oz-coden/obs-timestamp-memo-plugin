@@ -7,15 +7,16 @@ For installation of published binaries, use [README.md](../README.md#installatio
 ## Tools and dependencies
 
 Use Git, CMake 3.28+, a C++20 compiler and Python 3.11+ for release tooling.
-The plugin requires OBS's frontend API and Qt6 Core/Gui/Widgets. Windows uses
-Visual Studio 2022 with the C++ workload and Windows SDK 10.0.22621. macOS builds
-require Xcode 16+ and a macOS 15 SDK; CI selects Xcode 16.1. Linux builds require
-Ninja and OBS/Qt development packages compatible with the target installation.
+The plugin uses OBS Studio 33, its frontend API and Qt6 Core/Gui/Widgets.
 
-Windows/macOS CMake presets download pinned OBS sources and obs-deps/Qt from
-`buildspec.json`. Linux uses installed native OBS/Qt libraries. The Ubuntu CI
-setup adds the OBS PPA and installs its packages; it does not pin OBS to the
-Windows/macOS source version.
+- Windows requires CMake 4.2+ for the Visual Studio 18 2026 generator, the C++
+  workload and Windows SDK 10.0.26100.0.
+- macOS CI selects Xcode 26.5 and builds for Apple Silicon and Intel.
+- Linux requires Ninja, the native OBS 33 development files and Qt6.
+
+Windows/macOS use the OBS 33.0.3 sources and obs-deps/Qt 2026-10-23.
+Ubuntu CI verifies and installs the official OBS 33.0.3 package for Ubuntu 26.04.
+Versions and archive digests are recorded in `buildspec.json`.
 
 ## Build from a checkout
 
@@ -56,7 +57,7 @@ OBS instance. To generate an installable archive, select the corresponding host:
 ```sh
 python .github/scripts/release.py archive --platform windows-x64 --config Release
 python3 .github/scripts/release.py archive --platform macos-universal --config Release
-python3 .github/scripts/release.py archive --platform ubuntu-24.04-x86_64 --config Release
+python3 .github/scripts/release.py archive --platform ubuntu-26.04-x86_64 --config Release
 ```
 
 Run only the command for the platform you built. Published archives include the
@@ -96,9 +97,10 @@ names retain the full version. Nothing increments the version automatically.
 配布済みバイナリの導入は[README](../README.md#導入方法)を参照してください。
 
 Git・CMake 3.28以降・C++20コンパイラー・OBSフロントエンドAPI・Qt6が必要です。
-配布処理にはPython 3.11以降を使います。WindowsはVisual Studio 2022のC++環境と
-Windows SDK 10.0.22621、macOSはXcode 16以降とmacOS 15 SDKを使います。
-Linuxでは対象OBSと互換性のある開発ライブラリ・Qt6・Ninjaを準備します。
+配布処理にはPython 3.11以降を使います。WindowsはCMake 4.2以降、Visual Studio 2026の
+C++環境とWindows SDK 10.0.26100.0が必要です。macOSのCIではXcode 26.5を使います。
+LinuxではOBS 33の開発ライブラリ・Qt6・Ninjaを使います。Ubuntu 26.04のCIは公式OBSパッケージの
+ハッシュを検証してインストールします。全OSのビルド対象はOBS Studio 33.0.3です。
 
 上のcloneコマンドとOS別のconfigure/build/installを実行すると、`release/Release`へ
 ステージングします。これはOBS本体へのインストールではありません。

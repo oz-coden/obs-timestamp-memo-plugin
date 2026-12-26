@@ -2,13 +2,11 @@
 #include "session-store.hpp"
 #include <QJsonParseError>
 #include "session-codec.hpp"
-#include <algorithm>
 #include <QDir>
 #include <QFileInfo>
-#include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
-#include <unordered_set>
+#include "session-journal.hpp"
 #include <QUuid>
 std::string SessionStore::create_recovery_copy(const RecordingSession &session) const
 {
@@ -44,11 +42,8 @@ std::vector<std::string> SessionStore::recovery_copies() const
 }
 void SessionStore::close()
 {
-	if (stream_)
-		stream_->flush();
 	if (file_)
 		file_->close();
-	stream_.reset();
 	file_.reset();
 }
 void SessionStore::remove_cache()
@@ -72,6 +67,7 @@ bool SessionStore::save_recovery_snapshot(const RecordingSession &session)
 {
 	if (journaling())
 		return false;
+	healthy_ = false;
 	if (cache_path_.empty()) {
 		QFileInfo video(QString::fromStdString(session.video_path()));
 		QDir dir = session.video_path().empty() ? QDir(QString::fromStdString(cache_directory_)) : video.dir();
@@ -84,19 +80,9 @@ bool SessionStore::save_recovery_snapshot(const RecordingSession &session)
 	QSaveFile file(QString::fromStdString(cache_path_));
 	if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
 		return healthy_ = false;
-	auto header = SessionCodec::encode(session)["video_info"].toObject();
-	header["op"] = "header";
-	header["schema_version"] = "1.0.0";
-	header["session_id"] = QString::fromStdString(session.session_id());
-	header["video_path"] = QString::fromStdString(session.video_path());
-	header["started_at"] = QString::fromStdString(session.started_at());
-	auto write = [&file](const QJsonObject &object) {
-		const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact) + '\n';
-		return file.write(bytes) == bytes.size();
-	};
-	bool success = write(header);
+	bool success = SessionJournal::write(file, SessionJournal::header(session));
 	for (const auto &marker : session.get_markers())
-		success = success && write({{"op", "add"}, {"marker", SessionCodec::encode_marker(marker)}});
+		success = success && SessionJournal::write(file, SessionJournal::add(marker));
 	if (!success) {
 		file.cancelWriting();
 		return healthy_ = false;
@@ -127,24 +113,61 @@ bool SessionStore::begin(const RecordingSession &session)
 		return false;
 	cache_path_ = file->fileName().toStdString();
 	file_ = std::move(file);
-	stream_ = std::make_unique<QTextStream>(file_.get());
-	auto header = SessionCodec::encode(session)["video_info"].toObject();
-	header["op"] = "header";
-	header["schema_version"] = "1.0.0";
-	header["session_id"] = QString::fromStdString(session.session_id());
-	header["video_path"] = QString::fromStdString(session.video_path());
-	header["started_at"] = QString::fromStdString(session.started_at());
-	return append(header);
+	healthy_ = true;
+	if (!append(SessionJournal::header(session)))
+		return false;
+	for (const auto &marker : session.get_markers())
+		if (!record_add(marker))
+			return false;
+	return true;
 }
-bool SessionStore::append(const QJsonObject &op)
+
+bool SessionStore::append(const QJsonObject &operation)
 {
-	if (!stream_ || !file_)
-		return healthy_ = false;
-	*stream_ << QString::fromUtf8(QJsonDocument(op).toJson(QJsonDocument::Compact)) << "\n";
-	stream_->flush();
-	healthy_ = stream_->status() == QTextStream::Ok && file_->flush();
+	// A missed operation invalidates all later deltas until a full snapshot.
+	healthy_ = healthy_ && file_ && SessionJournal::write(*file_, operation) && file_->flush();
 	return healthy_;
 }
+
+bool SessionStore::record_stamp(const RecordingSession &session)
+{
+	if (session.get_markers().empty())
+		return false;
+	// Retry a failed first open with a full snapshot. Never abandon the path
+	// of a journal we already own, even if appending later fails.
+	if (cache_path_.empty())
+		return begin(session);
+	return record_add(session.get_markers().back());
+}
+
+bool SessionStore::record_add(const MemoMarker &marker, std::optional<size_t> row)
+{
+	return append(SessionJournal::add(marker, row));
+}
+bool SessionStore::record_update(const MemoMarker &marker)
+{
+	return append({{"op", "update"}, {"marker", SessionCodec::encode_marker(marker)}});
+}
+bool SessionStore::record_delete(uint32_t id)
+{
+	return append({{"op", "delete"}, {"id", static_cast<qint64>(id)}});
+}
+bool SessionStore::record_clear()
+{
+	return append({{"op", "clear"}});
+}
+bool SessionStore::record_video_path(const std::string &path)
+{
+	return append({{"op", "video_path"}, {"video_path", QString::fromStdString(path)}});
+}
+
+bool SessionStore::save_edits(const RecordingSession &session)
+{
+	// An edit after STOPPED is newer than the closed journal, even if saving fails.
+	healthy_ = false;
+	return save(session);
+}
+
 bool SessionStore::finish(const RecordingSession &session, bool save_json, std::string *path)
 {
 	close();
@@ -256,123 +279,10 @@ bool SessionStore::recover(const std::string &path, RecordingSession &session)
 		last_error_ = file.errorString();
 		return false;
 	}
-	int line_number = 0;
-	const auto read_journal = [&]() -> bool {
-		QJsonObject root;
-		std::vector<MemoMarker> markers;
-		std::unordered_set<uint32_t> ids;
-		bool header = false;
-		VideoFrameRate fps;
-		while (!file.atEnd()) {
-			++line_number;
-			last_error_ = memo::text("Invalid journal operation or marker reference.");
-			auto raw = file.readLine(), line = raw.trimmed();
-			if (line.isEmpty())
-				continue;
-			QJsonParseError parse;
-			auto doc = QJsonDocument::fromJson(line, &parse);
-			if (!doc.isObject()) {
-				if (file.atEnd() && !raw.endsWith('\n'))
-					break;
-				last_error_ = memo::text("JSON syntax error at byte %1: %2")
-						      .arg(parse.offset)
-						      .arg(parse.errorString());
-				return false;
-			}
-			auto obj = doc.object();
-			const auto operation = obj.contains("op") ? obj["op"] : obj["type"];
-			if (!operation.isString())
-				return false;
-			auto op = operation.toString();
-			if (!header && op != "header")
-				return false;
-			if (op == "header") {
-				if (header)
-					return false;
-				header = true;
-				root["session_id"] = obj["session_id"];
-				root["video_file_path"] = obj["video_path"];
-				root["started_at_utc"] = obj["started_at"];
-				root["video_info"] = obj;
-				if (obj.contains("schema_version"))
-					root["schema_version"] = obj["schema_version"];
-				root["markers"] = QJsonArray();
-				RecordingSession checked;
-				if (!SessionCodec::decode(root, checked, &last_error_))
-					return false;
-				fps = checked.frame_rate();
-			} else if (op == "add" || op == "marker") {
-				MemoMarker m;
-				if ((obj.contains("marker") && !obj["marker"].isObject()) ||
-				    !SessionCodec::decode_marker(obj.contains("marker") ? obj["marker"].toObject()
-											: obj,
-								 fps, m, &last_error_) ||
-				    !ids.insert(m.id).second) {
-					if (last_error_.isEmpty())
-						last_error_ = memo::text("Expected a unique marker ID.");
-					const auto marker = obj.contains("marker") ? obj["marker"].toObject() : obj;
-					last_error_ = memo::text("Marker ID %1: %2")
-							      .arg(marker["id"].toVariant().toString(), last_error_);
-					return false;
-				}
-				if (obj.contains("row")) {
-					const auto row = obj["row"].toInteger(-1);
-					if (!obj["row"].isDouble() || row < 0 || obj["row"] != QJsonValue(row) ||
-					    static_cast<uint64_t>(row) > markers.size())
-						return false;
-					markers.insert(markers.begin() + static_cast<std::ptrdiff_t>(row), m);
-				} else
-					markers.push_back(m);
-			} else if (op == "update" || op == "delete") {
-				auto id = obj["id"].toInteger(-1);
-				if (!obj["id"].isDouble() || id <= 0 || obj["id"] != QJsonValue(id))
-					return false;
-				auto it = std::find_if(markers.begin(), markers.end(),
-						       [id](const auto &m) { return m.id == id; });
-				if (it == markers.end())
-					return false;
-				if (op == "delete") {
-					ids.erase(it->id);
-					markers.erase(it);
-				} else {
-					if (!SessionCodec::update_marker(obj, fps, *it, &last_error_))
-						return false;
-				}
-			} else if (op == "clear") {
-				markers.clear();
-				ids.clear();
-			} else if (op == "video_path") {
-				if (!obj["video_path"].isString())
-					return false;
-				root["video_file_path"] = obj["video_path"];
-			} else {
-				last_error_ =
-					memo::text(
-						"Field 'op': expected header/add/update/delete/clear/video_path; actual '%1'.")
-						.arg(op.left(80));
-				return false;
-			}
-		}
-		if (file.error() != QFileDevice::NoError || !header)
-			return false;
-		QJsonArray array;
-		for (const auto &m : markers)
-			array.append(SessionCodec::encode_marker(m));
-		root["markers"] = array;
-		if (!SessionCodec::decode(root, session, &last_error_))
-			return false;
-		cache_path_ = path;
-		source_path_.clear();
-		healthy_ = true;
-		return true;
-	};
-	const bool ok = read_journal();
-	if (ok)
-		last_error_.clear();
-	else {
-		if (last_error_.isEmpty())
-			last_error_ = memo::text("Duplicate marker ID or invalid operation.");
-		last_error_ = memo::text("Journal line %1: %2").arg(line_number).arg(last_error_);
-	}
-	return ok;
+	if (!SessionJournal::read(file, session, last_error_))
+		return false;
+	cache_path_ = path;
+	source_path_.clear();
+	healthy_ = true;
+	return true;
 }

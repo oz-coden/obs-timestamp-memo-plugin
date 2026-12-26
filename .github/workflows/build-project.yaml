@@ -253,6 +253,11 @@ jobs:
       - name: Prepare installable archive
         run: python3 .github/scripts/release.py archive --platform ubuntu-26.04-x86_64 --config ${{ needs.check-event.outputs.config }}
 
+      - name: Verify packaged locales with libobs
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb xauth
+          xvfb-run -a python3 tests/packaged-locales.py release/*-ubuntu-26.04-x86_64.tar.xz
+
       - name: Upload Source Tarball 🗜️
         uses: actions/upload-artifact@v4
         with:

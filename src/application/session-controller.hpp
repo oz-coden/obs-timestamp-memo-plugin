@@ -70,8 +70,8 @@ public:
 	const QString &document_error() const { return document_error_; }
 	bool recover_from_cache(const std::string &cache_path);
 	const std::vector<UnsavedDocument> &unsaved_documents() const { return unsaved_.entries(); }
-	bool has_unsaved_current() const { return document_unsaved_ && (!is_recording() || capture_blocked_); }
-	bool can_stamp() const { return is_recording() && !capture_blocked_; }
+	bool has_unsaved_current() const { return document_unsaved_ && (!is_recording() || capture_blocked()); }
+	bool can_stamp() const { return is_recording() && !capture_blocked(); }
 	bool read_unsaved_document(uint64_t id, RecordingSession &document) const
 	{
 		return unsaved_.read(id, document);
@@ -133,14 +133,18 @@ private:
 	void record_edit(MarkerEditHistory::Command command);
 	bool apply_history(bool forward);
 	MarkerEditHistory history_;
-	void journal_update(uint32_t id);
-	void start_document(const std::string &path, const VideoFrameRate &fps, uint32_t width, uint32_t height,
-			    std::vector<MemoMarker> markers = {});
+	enum class DocumentSource { Json, Journal };
+	bool open_document(const std::string &path, DocumentSource source);
+	void start_document(const RecordingSnapshot &capture, std::vector<MemoMarker> markers = {});
 	bool initialized_ = false;
 	bool journal_warning_shown_ = false;
 	UnsavedDocuments unsaved_;
-	bool document_unsaved_ = false, capture_blocked_ = false;
-	bool journal_current_ = false;
+	bool document_unsaved_ = false;
+	// Waiting retains a previous document. A suspended split already owns
+	// the current segment, including any markers moved across its boundary.
+	enum class Capture { Enabled, WaitingForDocument, Suspended };
+	Capture capture_state_ = Capture::Enabled;
+	bool capture_blocked() const { return capture_state_ != Capture::Enabled; }
 	RecordingSnapshot pending_capture_;
 	bool preserve_current_document(bool split_partition = false);
 	void resume_capture();

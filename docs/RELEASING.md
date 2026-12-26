@@ -69,7 +69,7 @@ Replace the version and ref explicitly. To make a build-only trial, use
 |---|---|
 | `obs-timestamp-memo-<version>-windows-x64.zip` | DLL and locale data in the OBS installation layout |
 | `obs-timestamp-memo-<version>-macos-universal.tar.xz` | Complete Apple Silicon/Intel `.plugin` bundle |
-| `obs-timestamp-memo-<version>-ubuntu-24.04-x86_64.tar.xz` | Native Linux user-plugin directory |
+| `obs-timestamp-memo-<version>-ubuntu-26.04-x86_64.tar.xz` | Native Linux user-plugin directory |
 | `obs-timestamp-memo-<version>-source.tar.xz` | Source archive for building |
 | `SHA256SUMS.txt` | SHA-256 hashes of the four archives |
 
@@ -150,7 +150,7 @@ gh workflow run release.yaml --ref master -f version=1.0.0 -F publish=true -F dr
 3 OSのReleaseビルド・全テスト、アーカイブの中身とソースの検証、チェックサム計算を行います。
 バージョン不一致・別コミットを指す同名タグ・必要ファイルの不足や重複は失敗扱いです。
 
-配布するのはWindows ZIP、macOS universal tar.xz、Ubuntu 24.04 x86_64 tar.xz、ソースtar.xzと
+配布するのはWindows ZIP、macOS universal tar.xz、Ubuntu 26.04 x86_64 tar.xz、ソースtar.xzと
 `SHA256SUMS.txt`の5つです。導入用アーカイブにはライセンスと各文書も同梱し、OBS/Qt本体は同梱しません。
 macOSの署名用認証情報は任意です。このアーカイブ用ワークフローは公証を行わず、
 署名情報がない場合はDeveloper ID署名も行いません。

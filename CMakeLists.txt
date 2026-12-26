@@ -62,6 +62,8 @@ target_sources(
     src/core/recording-timeline.hpp
     src/persistence/session-codec.hpp
     src/persistence/session-codec.cpp
+    src/persistence/session-journal.hpp
+    src/persistence/session-journal.cpp
     src/persistence/session-store.hpp
     src/persistence/session-store.cpp
     src/exporters/text-formats.hpp
