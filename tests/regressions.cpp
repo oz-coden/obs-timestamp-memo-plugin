@@ -156,7 +156,7 @@ static void journaling(const QString &dir)
 	CHECK(recovered.frame_rate().num == 60000 && recovered.frame_rate().den == 1001);
 	CHECK(recovered_store.save(recovered));
 	CHECK(!QFile::exists(first_cache));
-	CHECK(caches(dir).size() == 1);
+	CHECK(caches(dir).isEmpty());
 	write_file(dir + "/torn.tmp.jsonl", original + "{\"op\":");
 	CHECK(recovered_store.recover((dir + "/torn.tmp.jsonl").toStdString(), recovered));
 	CHECK(recovered.get_markers().size() == 1);
@@ -452,7 +452,7 @@ static void lifecycle_and_ui(const QString &dir, QMainWindow &window)
 	FakeObs::split(dir + "/pending2.mkv", 600);
 	FakeObs::stop();
 	CHECK(controller.session().video_path() == (dir + "/pending2.mkv").toStdString());
-	CHECK(QFile::exists(dir + "/pending1.json") && QFile::exists(dir + "/pending2.json"));
+	CHECK(QFile::exists(dir + "/pending1.json") && !QFile::exists(dir + "/pending2.json"));
 	QPointer<DockWidget> removed_content = qobject_cast<DockWidget *>(FakeObs::dock()->widget());
 	obs_module_unload();
 	CHECK(removed_content.isNull());

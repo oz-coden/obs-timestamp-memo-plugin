@@ -16,14 +16,10 @@
 #include "recording-gateway.hpp"
 #include "notification.hpp"
 #include "marker-edit-history.hpp"
+#include "unsaved-documents.hpp"
+
 class PluginConfig;
 class ExporterRegistry;
-
-struct UnsavedDocument {
-	uint64_t id = 0;
-	std::string title, recovery_path, journal_path;
-	std::optional<RecordingSession> memory;
-};
 
 class SessionController : public QObject {
 	Q_OBJECT
@@ -72,16 +68,16 @@ public:
 	bool load_from_json(const std::string &path);
 	const QString &document_error() const { return document_error_; }
 	bool recover_from_cache(const std::string &cache_path);
-	const std::vector<UnsavedDocument> &unsaved_documents() const { return unsaved_documents_; }
+	const std::vector<UnsavedDocument> &unsaved_documents() const { return unsaved_.entries(); }
 	bool has_unsaved_current() const { return document_unsaved_ && (!is_recording() || capture_blocked_); }
 	bool can_stamp() const { return is_recording() && !capture_blocked_; }
-	bool read_unsaved_document(uint64_t id, RecordingSession &document) const;
+	bool read_unsaved_document(uint64_t id, RecordingSession &document) const
+	{
+		return unsaved_.read(id, document);
+	}
 	bool save_unsaved_document(uint64_t id, const std::string &path);
 	bool save_current_document(const std::string &path);
 	bool discard_unsaved_document(uint64_t id);
-
-	// Auto export
-	bool perform_auto_export(const std::string &base_video_path);
 
 	// Periodic / Polling
 	void check_recording_file_changed();
@@ -109,9 +105,16 @@ private:
 	void onRecordingPaused();
 	void onRecordingUnpaused();
 	void onRecordingStopped();
+	struct SegmentResult {
+		std::string json_path;
+		bool empty = false;
+		bool ok = false;
+	};
+	SegmentResult finish_segment();
 	void onRecordingFileSplit(const QString &path, uint64_t frame_offset);
 	void persist_edits();
 	void check_journal();
+	void resolve_path(const std::string &path);
 	RecordingSnapshot poll_recording_state();
 
 	RecordingSession session_;
@@ -134,11 +137,11 @@ private:
 			    std::vector<MemoMarker> markers = {});
 	bool initialized_ = false;
 	bool journal_warning_shown_ = false;
-	std::vector<UnsavedDocument> unsaved_documents_;
-	uint64_t next_unsaved_id_ = 1;
+	UnsavedDocuments unsaved_;
 	bool document_unsaved_ = false, capture_blocked_ = false;
 	bool journal_current_ = false;
 	RecordingSnapshot pending_capture_;
 	bool preserve_current_document(bool split_partition = false);
 	void resume_capture();
+	void warn_capture_suspended();
 };

@@ -8,6 +8,7 @@
 class SessionStore {
 public:
 	explicit SessionStore(std::string cache_directory = "") : cache_directory_(std::move(cache_directory)) {}
+	void reset();
 	bool begin(const RecordingSession &session);
 	bool finish(const RecordingSession &session, bool save_json, std::string *path = nullptr);
 	bool save(const RecordingSession &session, const std::string &path = "");

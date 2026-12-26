@@ -103,24 +103,29 @@ bool SessionStore::save_recovery_snapshot(const RecordingSession &session)
 	}
 	return healthy_ = file.commit();
 }
-bool SessionStore::begin(const RecordingSession &session)
+void SessionStore::reset()
 {
 	close();
 	source_path_.clear();
-	QFileInfo video(QString::fromStdString(session.video_path()));
-	QDir dir = session.video_path().empty() ? QDir(QString::fromStdString(cache_directory_)) : video.dir();
 	cache_path_.clear();
 	healthy_ = false;
+}
+
+bool SessionStore::begin(const RecordingSession &session)
+{
+	reset();
+	QFileInfo video(QString::fromStdString(session.video_path()));
+	QDir dir = session.video_path().empty() ? QDir(QString::fromStdString(cache_directory_)) : video.dir();
 	if (session.video_path().empty() && cache_directory_.empty())
 		return false;
 	if (!dir.mkpath("."))
 		return false;
 	QString stem = session.video_path().empty() ? "recording" : video.completeBaseName();
-	cache_path_ =
-		dir.filePath(stem + "." + QString::fromStdString(session.session_id()) + ".tmp.jsonl").toStdString();
-	auto file = std::make_unique<QFile>(QString::fromStdString(cache_path_));
+	auto file = std::make_unique<QFile>(
+		dir.filePath(stem + "." + QString::fromStdString(session.session_id()) + ".tmp.jsonl"));
 	if (!file->open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::NewOnly))
 		return false;
+	cache_path_ = file->fileName().toStdString();
 	file_ = std::move(file);
 	stream_ = std::make_unique<QTextStream>(file_.get());
 	auto header = SessionCodec::encode(session)["video_info"].toObject();
@@ -145,6 +150,8 @@ bool SessionStore::finish(const RecordingSession &session, bool save_json, std::
 	close();
 	if (path)
 		path->clear();
+	if (session.get_markers().empty())
+		return discard_cache();
 	if (!save_json)
 		return healthy_;
 	if (!save(session))

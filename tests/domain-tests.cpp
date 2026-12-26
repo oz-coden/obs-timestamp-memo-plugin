@@ -22,6 +22,8 @@ int main()
 		CHECK(!(VideoFrameRate{0, 1}).valid());
 		CHECK(!(VideoFrameRate{60, 0}).valid());
 		const auto maximum = std::numeric_limits<uint64_t>::max();
+		CHECK(TimecodeHelper::frame_index_to_smpte(maximum, {1, 1}) == "5124095576030431:00:15:00");
+		CHECK(TimecodeHelper::frame_index_to_smpte(999, {1000, 1}) == "00:00:00:999");
 		CHECK(TimecodeHelper::ms_to_frame_index(maximum, {1000, 1}) == maximum);
 		CHECK(TimecodeHelper::frame_index_to_ms(maximum, {1, 1}) == maximum);
 		CHECK(TimecodeHelper::ms_to_frame_index(1728000000ULL, {60000, 1001}) == 103576424ULL);

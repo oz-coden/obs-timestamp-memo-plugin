@@ -1,3 +1,4 @@
+#include "auto-export.hpp"
 #include "recording-gateway.hpp"
 #include "session-controller.hpp"
 #include "plugin-config.hpp"
@@ -595,6 +596,82 @@ static void discard_failure_retains_snapshot(const QString &dir)
 	gateway.stop();
 }
 
+static void empty_recordings(const QString &dir)
+{
+	for (bool json : {true, false}) {
+		const auto folder = dir + (json ? "/empty-on" : "/empty-off");
+		const QDir output(folder + "/video");
+		PluginConfig config((folder + "/settings.ini").toStdString());
+		PluginSettings settings;
+		settings.auto_export = {json, true, true, true, true, true, true, true};
+		CHECK(config.save(settings));
+		SessionStore store((folder + "/cache").toStdString());
+		ExporterRegistry exporters;
+		FakeGateway gateway;
+		SessionController controller(gateway, config, store, exporters);
+		QString stopped, notification;
+		int warnings = 0;
+		QObject::connect(&controller, &SessionController::notificationRequested,
+				 [&](const QString &message, int, NotificationSeverity severity) {
+					 notification = message;
+					 if (severity != NotificationSeverity::Info)
+						 ++warnings;
+				 });
+		QObject::connect(&controller, &SessionController::sessionStopped,
+				 [&](const QString &path) { stopped = path; });
+		controller.initialize();
+		gateway.start();
+		gateway.value.path = output.filePath("empty.mkv").toStdString();
+		controller.check_recording_file_changed();
+		CHECK(!store.journaling() && !output.exists());
+		gateway.stop();
+		CHECK(stopped.isEmpty() && notification == "Recording stopped. No markers to save.");
+		CHECK(!output.exists() && !controller.has_unsaved_current());
+
+		gateway.start();
+		gateway.split(output.filePath("middle.mkv").toStdString(), 30);
+		CHECK(!output.exists() && controller.unsaved_documents().empty());
+		CHECK(controller.trigger_quick_marker(0));
+		const auto cache = QString::fromStdString(store.cache_path());
+		CHECK(QFile::exists(cache));
+		controller.clear_markers();
+		CHECK(controller.undo() && controller.redo());
+		gateway.stop();
+		CHECK(!QFile::exists(cache) && output.entryList(QDir::Files).isEmpty());
+		CHECK(!controller.has_unsaved_current() && controller.undo());
+		CHECK(controller.session().get_markers().size() == 1);
+		CHECK(QFile::exists(output.filePath("middle.json")) == json);
+		CHECK(controller.redo());
+		CHECK(!controller.has_unsaved_current());
+		if (json) {
+			RecordingSession cleared;
+			SessionStore reader;
+			CHECK(reader.load(output.filePath("middle.json").toStdString(), cleared));
+			CHECK(cleared.get_markers().empty());
+		}
+		gateway.value.path = output.filePath("previous.mkv").toStdString();
+		gateway.start();
+		gateway.value.total_frames = 31;
+		CHECK(controller.trigger_quick_marker(1, "belongs to next segment"));
+		const auto old_cache = QString::fromStdString(store.cache_path());
+		gateway.split(output.filePath("next.mkv").toStdString(), 30);
+		CHECK(!QFile::exists(old_cache) && output.entryList({"previous.*"}, QDir::Files).isEmpty());
+		CHECK(controller.unsaved_documents().empty());
+		CHECK(controller.session().get_markers().size() == 1 && store.journaling());
+		gateway.stop();
+		CHECK(QFile::exists(output.filePath("next.json")) == json);
+		CHECK(QFile::exists(output.filePath("next.csv")));
+		CHECK(controller.has_unsaved_current() == !json);
+		if (!json)
+			CHECK(controller.save_current_document(output.filePath("manual.json").toStdString()));
+		gateway.value.path = output.filePath("exit.mkv").toStdString();
+		gateway.start();
+		controller.shutdown();
+		CHECK(output.entryList({"exit.*", "*.tmp.jsonl"}, QDir::Files).isEmpty());
+		CHECK(store.recovery_copies().empty() && controller.unsaved_documents().empty() && warnings == 0);
+	}
+}
+
 static void safe_exports(const QString &dir)
 {
 	PluginConfig config(QSettings::IniFormat);
@@ -638,7 +715,7 @@ static void safe_exports(const QString &dir)
 	CHECK(bytes.contains("\"'-1+2\"") && bytes.contains("\"'@formula\""));
 	CHECK(bytes.contains("\"'\t =formula\"") && bytes.contains("\"''=literal\""));
 	CHECK(controller.session().get_markers().front().comment == original);
-	CHECK(controller.perform_auto_export(gateway.value.path));
+	CHECK(export_snapshots(controller.session(), settings.auto_export, exporters));
 	CHECK(QFile::exists(dir + "/collision.timestamp-memo." + QString::fromStdString(session_id) + ".2.csv"));
 	CHECK(config.save(PluginSettings{}));
 }
@@ -841,6 +918,7 @@ int main(int argc, char **argv)
 		edit_history_and_recovery(dir.path());
 		discard_documents(dir.path());
 		discard_failure_retains_snapshot(dir.path());
+		empty_recordings(dir.path());
 		safe_exports(dir.path());
 		config_migration(dir.path());
 		PluginConfig config(QSettings::IniFormat);

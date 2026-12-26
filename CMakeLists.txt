@@ -42,10 +42,19 @@ target_compile_options(
   PRIVATE $<$<C_COMPILER_ID:Clang,AppleClang>:-Wno-quoted-include-in-framework-header -Wno-comma>
 )
 set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES AUTOMOC ON)
+if(XCODE)
+  # Xcode exports deployment targets for multiple platforms during script phases.
+  # Avoid invoking clang without a target triple to generate moc_predefs.h.
+  set_property(TARGET ${CMAKE_PROJECT_NAME} PROPERTY AUTOMOC_COMPILER_PREDEFINES OFF)
+endif()
 
 target_sources(
   ${CMAKE_PROJECT_NAME}
   PRIVATE
+    src/persistence/unsaved-documents.cpp
+    src/persistence/unsaved-documents.hpp
+    src/exporters/auto-export.cpp
+    src/exporters/auto-export.hpp
     src/application/plugin-runtime.hpp
     src/application/plugin-runtime.cpp
     src/application/recording-gateway.hpp
