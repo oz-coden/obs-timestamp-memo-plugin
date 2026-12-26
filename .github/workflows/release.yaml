@@ -84,7 +84,7 @@ jobs:
               f"Built from `{os.environ['GITHUB_SHA']}`.\n\n"
               "Windows: download the **windows-x64.zip** asset. "
               "macOS: use **macos-universal.tar.xz**. "
-              "Linux: use **ubuntu-24.04-x86_64.tar.xz** with a compatible native OBS installation.\n\n"
+              "Linux: use **ubuntu-26.04-x86_64.tar.xz** with a compatible native OBS installation.\n\n"
               f"[Installation / 導入方法]({base}/README.md#installation) · "
               f"[Specification / 詳細仕様]({base}/SPEC.md) · "
               f"[Changelog / 変更履歴]({base}/CHANGELOG.md)\n\n"

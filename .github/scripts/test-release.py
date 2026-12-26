@@ -30,12 +30,12 @@ class ReleaseTests(unittest.TestCase):
         for path in ("LICENSE", "README.md", "SPEC.md", "CHANGELOG.md", "docs/RELEASING.md"):
             self.write(path, "Documentation\n")
         installed = "release/Release"
-        self.write(f"{installed}/{NAME}/bin/64bit/{NAME}.dll", "Windows binary")
-        self.write(f"{installed}/{NAME}/bin/64bit/{NAME}.pdb", "Do not distribute in install ZIP")
+        self.write(f"{installed}/{NAME}/{NAME}.dll", "Windows binary")
+        self.write(f"{installed}/{NAME}/{NAME}.pdb", "Do not distribute in install ZIP")
         self.write(f"{installed}/{NAME}.plugin/Contents/MacOS/{NAME}", "macOS binary")
         (self.root / installed / f"{NAME}.plugin/Contents/MacOS/{NAME}").chmod(0o755)
-        self.write(f"{installed}/lib/obs-plugins/{NAME}.so", "Linux binary")
-        for data in (f"{NAME}/data", f"{NAME}.plugin/Contents/Resources", f"share/obs/obs-plugins/{NAME}"):
+        self.write(f"{installed}/lib/obs-modules/plugins/{NAME}.so", "Linux binary")
+        for data in (f"{NAME}/data", f"{NAME}.plugin/Contents/Resources", f"share/obs/obs-modules/plugins/{NAME}"):
             for locale in ("en-US", "ja-JP"):
                 self.write(f"{installed}/{data}/locale/{locale}.ini", "Plugin locale\n")
 
@@ -95,10 +95,10 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "update and commit"):
             release.metadata(self.root, "1.2.4")
 
-    def test_windows_archive_is_obs_root_layout(self):
+    def test_windows_archive_is_obs_33_plugin_directory(self):
         with zipfile.ZipFile(self.archive("windows-x64")) as archive:
-            self.assertEqual(archive.read(f"obs-plugins/64bit/{NAME}.dll"), b"Windows binary")
-            self.assertIn(f"data/obs-plugins/{NAME}/locale/ja-JP.ini", archive.namelist())
+            self.assertEqual(archive.read(f"{NAME}/{NAME}.dll"), b"Windows binary")
+            self.assertIn(f"{NAME}/data/locale/ja-JP.ini", archive.namelist())
             self.assertIn("docs/RELEASING.md", archive.namelist())
             self.assertFalse(any(path.endswith(".pdb") for path in archive.namelist()))
 
@@ -109,15 +109,15 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(archive.extractfile(member).read(), b"macOS binary")
 
     def test_linux_copies_resolved_versioned_library(self):
-        library = self.root / f"release/Release/lib/obs-plugins/{NAME}.so"
+        library = self.root / f"release/Release/lib/obs-modules/plugins/{NAME}.so"
         versioned = library.with_name(f"{NAME}.so.1.2.3")
         library.rename(versioned)
         try:
             library.symlink_to(versioned.name)
         except OSError as error:
             self.skipTest(f"Creating symlinks is unavailable: {error}")
-        with tarfile.open(self.archive("ubuntu-24.04-x86_64")) as archive:
-            member = archive.getmember(f"{NAME}/bin/64bit/{NAME}.so")
+        with tarfile.open(self.archive("ubuntu-26.04-x86_64")) as archive:
+            member = archive.getmember(f"{NAME}/{NAME}.so")
             self.assertTrue(member.isfile())
             self.assertEqual(archive.extractfile(member).read(), b"Linux binary")
 
@@ -130,7 +130,7 @@ class ReleaseTests(unittest.TestCase):
             self.archive("windows-x64")
         self.assertEqual(output.read_bytes(), previous)
         self.assertFalse(output.with_name(output.name + ".pending").exists())
-        (self.root / f"release/Release/{NAME}/bin/64bit/{NAME}.dll").unlink()
+        (self.root / f"release/Release/{NAME}/{NAME}.dll").unlink()
         with self.assertRaisesRegex(ValueError, "Missing build output"):
             self.archive("windows-x64")
 
